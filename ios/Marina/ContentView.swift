@@ -51,6 +51,7 @@ struct ContentView: View {
                 WorkPanel()
                 Composer()
             }
+            .padding(.top, 44)   // room for the Marina | Narwhal switch above
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
         .alert(item: $chat.ask) { ask in
@@ -70,13 +71,16 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Circle().fill(dotColour).frame(width: 8, height: 8)
-                .shadow(color: dotColour, radius: 4)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Marina").font(.headline)
-                Text(statusText).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Marina").font(.system(size: 24, weight: .semibold, design: .serif))
+                Text(statusText).font(.system(size: 12.5, design: .serif).italic())
+                    .foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.easeOut(duration: 0.3), value: statusText)
             }
-            Spacer()
+            .shadow(color: .black.opacity(0.5), radius: 6)
+            Spacer(minLength: 8)
+            HStack(spacing: 16) {
             Button { chat.toggleHandsFree() } label: {
                 Image(systemName: handsFree.on ? "ear.fill" : "ear")
                     .foregroundStyle(handsFree.on ? Color.accent : Color.primary)
@@ -100,16 +104,16 @@ struct TopBar: View {
                 }
                 Button("Settings", systemImage: "gearshape") { showSettings = true }
                 Button("Forget this conversation", systemImage: "arrow.counterclockwise", role: .destructive) { chat.forget() }
-            } label: { Image(systemName: "ellipsis.circle") }
+            } label: { Image(systemName: "ellipsis") }
+            }
+            .font(.system(size: 17, weight: .medium))
+            .padding(.horizontal, 16).frame(height: 40)
+            .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
+            .overlay(Capsule().strokeBorder(.white.opacity(0.1), lineWidth: 0.5))
         }
-        .font(.title3)
         .foregroundStyle(.primary)
-        .padding(.leading, 16).padding(.trailing, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial.opacity(0.7), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
-        .padding(.horizontal, 12)
-        .padding(.top, 4)
+        .padding(.horizontal, 18)
+        .padding(.top, 6).padding(.bottom, 4)
         .zIndex(1)
     }
 
@@ -145,10 +149,17 @@ struct Transcript: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     if chat.messages.isEmpty {
-                        Text(emptyText)
-                            .font(.callout).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 40).padding(.horizontal, 32)
+                        VStack(spacing: 10) {
+                            Image(systemName: "moon.stars")
+                                .font(.system(size: 20, weight: .light))
+                                .foregroundStyle(Color.accent.opacity(0.8))
+                            Text(emptyText)
+                                .font(.system(size: 16, design: .serif).italic())
+                                .foregroundStyle(.white.opacity(0.55))
+                                .multilineTextAlignment(.center)
+                                .lineSpacing(3)
+                        }
+                        .padding(.top, 28).padding(.horizontal, 40)
                     }
                     ForEach(chat.messages) { m in
                         Bubble(message: m).id(m.id)
@@ -174,9 +185,9 @@ struct Transcript: View {
             if why.hasPrefix("Add the bridge") || why.contains("token") {
                 return "\(why)\n\n⋯ › Settings."
             }
-            return "She's not reachable right now. Check Tailscale is on, then pull her settings up from ⋯."
+            return "She's not reachable right now. Check Tailscale is on, then open Settings from the ⋯ menu."
         }
-        return "Say something to her."
+        return "She's here. Say something."
     }
 }
 
@@ -187,7 +198,7 @@ struct Bubble: View {
         switch message.role {
         case .note:
             Text(message.text)
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.system(size: 12.5, design: .serif).italic()).foregroundStyle(.white.opacity(0.5))
                 .frame(maxWidth: .infinity)
                 .multilineTextAlignment(.center)
                 .padding(.vertical, 2)
@@ -196,7 +207,8 @@ struct Bubble: View {
             HStack {
                 if mine { Spacer(minLength: 48) }
                 Text(rendered)
-                    .font(.body)
+                    .font(mine ? .body : .system(.body, design: .serif))
+                    .lineSpacing(mine ? 0 : 2)
                     .padding(.horizontal, 14).padding(.vertical, 9)
                     .background {
                         let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: mine ? 18 : 5,
@@ -228,7 +240,10 @@ struct Bubble: View {
         var italic = false
         for part in message.text.split(separator: "*", omittingEmptySubsequences: false) {
             var piece = AttributedString(String(part))
-            if italic { piece.font = .body.italic(); piece.foregroundColor = .secondary }
+            if italic {
+                piece.font = .system(.body, design: .serif).italic()
+                piece.foregroundColor = Color.accent.opacity(0.85)
+            }
             out += piece
             italic.toggle()
         }
@@ -272,7 +287,10 @@ struct Composer: View {
                 .padding(.horizontal, 14).frame(height: 44)
                 .background(Color.panel, in: Capsule())
             } else {
-                TextField("Message Marina", text: $text, axis: .vertical)
+                TextField("", text: $text,
+                          prompt: Text("Say something to her…").font(.system(.body, design: .serif).italic())
+                            .foregroundStyle(.white.opacity(0.4)),
+                          axis: .vertical)
                     .lineLimit(1...5)
                     .focused($focused)
                     .submitLabel(.send)

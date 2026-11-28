@@ -686,6 +686,9 @@ struct NarwhalView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             NarwhalBackdrop().ignoresSafeArea()
+            if narwhal.current == nil && narwhal.turns.isEmpty {
+                NarwhalShafts().ignoresSafeArea().transition(.opacity)
+            }
             VStack(spacing: 0) {
                 NarwhalTopBar(drawer: $drawer)
                 if narwhal.current == nil && narwhal.turns.isEmpty {
@@ -696,9 +699,15 @@ struct NarwhalView: View {
                 NarwhalComposer(draft: $draft, focused: $focused)
             }
             if let p = narwhal.problem {
-                Text(p).font(.system(size: 13, weight: .medium)).foregroundStyle(Ops.ink)
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(Ops.text, in: Capsule())
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11))
+                        .foregroundStyle(Ops.alert)
+                    Text(p).font(.system(size: 12.5, weight: .medium)).foregroundStyle(Ops.text)
+                }
+                    .padding(.horizontal, 14).padding(.vertical, 9)
+                    .background(Ops.panel.opacity(0.95), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Ops.alert.opacity(0.4), lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
                     .frame(maxWidth: .infinity).padding(.top, 52)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .onTapGesture { narwhal.problem = nil }
@@ -738,18 +747,18 @@ struct NarwhalTopBar: View {
             }
             .accessibilityLabel("Chats")
             Spacer(minLength: 4)
-            Text(narwhal.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                .foregroundStyle(Ops.text)
-            Spacer(minLength: 4)
-            Button { narwhal.newChat() } label: {
-                Image(systemName: "square.and.pencil").font(.system(size: 17, weight: .medium))
-                    .frame(width: 40, height: 40)
+            if narwhal.current != nil {
+                Text(narwhal.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    .foregroundStyle(Ops.text)
+                    .transition(.opacity)
             }
-            .accessibilityLabel("New chat")
+            Spacer(minLength: 4)
+            Color.clear.frame(width: 40, height: 40)   // keeps the title centred
         }
         .foregroundStyle(Ops.dim)
         .padding(.horizontal, 8)
         .frame(height: 46)
+        .animation(.easeOut(duration: 0.2), value: narwhal.current)
     }
 }
 
@@ -806,7 +815,9 @@ struct NarwhalDrawer: View {
                     Section {
                         ForEach(items) { s in row(s) }
                     } header: {
-                        Text(group).font(.system(size: 12, weight: .medium)).foregroundStyle(Ops.faint)
+                        Text(group.uppercased())
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .tracking(1.4).foregroundStyle(Ops.faint)
                             .textCase(nil)
                     }
                 }
@@ -852,11 +863,15 @@ struct NarwhalDrawer: View {
             withAnimation(.easeOut(duration: 0.22)) { drawer = false }
         } label: {
             HStack(spacing: 8) {
-                Text(s.title).font(.system(size: 15)).lineLimit(1).foregroundStyle(Ops.text)
+                let open = s.id == narwhal.current
+                Capsule().fill(open ? Ops.tusk : .clear).frame(width: 3, height: 16)
+                    .shadow(color: open ? Ops.tusk.opacity(0.6) : .clear, radius: 4)
+                Text(s.title).font(.system(size: 15, weight: open ? .medium : .regular)).lineLimit(1)
+                    .foregroundStyle(open ? Ops.text : Ops.text.opacity(0.82))
                 Spacer(minLength: 4)
                 if s.running { LiveDot() }
             }
-            .padding(.horizontal, 10).padding(.vertical, 9)
+            .padding(.leading, 4).padding(.trailing, 10).padding(.vertical, 9)
             .background(s.id == narwhal.current ? Ops.raised : .clear,
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
@@ -1066,6 +1081,9 @@ struct NarwhalEmpty: View {
                     .frame(width: 320, height: 200)
                     .blur(radius: 10)
                     .opacity(float ? 1 : 0.7)
+                Ellipse().fill(Color.black.opacity(0.45))
+                    .frame(width: float ? 120 : 150, height: 14).blur(radius: 9)
+                    .offset(y: 104)
                 NarwhalBubbles().frame(width: 260, height: 240)
                 NarwhalMark()
                     .frame(width: 196, height: 96)
@@ -1076,15 +1094,33 @@ struct NarwhalEmpty: View {
             .frame(height: 240)
             .accessibilityHidden(true)
             VStack(spacing: 6) {
-                Text(greeting).font(.system(size: 15, weight: .medium)).foregroundStyle(Ops.faint)
-                Text("What are we working on?")
-                    .font(.system(size: 26, weight: .semibold, design: .rounded))
-                    .foregroundStyle(LinearGradient(colors: [Ops.text, Ops.text.opacity(0.78)],
-                                                    startPoint: .top, endPoint: .bottom))
-                    .multilineTextAlignment(.center)
+                HStack(spacing: 7) {
+                    Circle().fill(narwhal.online == false ? Ops.alert : Ops.tusk).frame(width: 6, height: 6)
+                        .shadow(color: narwhal.online == false ? Ops.alert : Ops.tusk, radius: 3)
+                    Text(greeting.uppercased())
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(1.6)
+                        .foregroundStyle(Ops.faint)
+                }
+                VStack(spacing: 0) {
+                    Text("What are we")
+                        .foregroundStyle(Ops.text)
+                    Text("working on?")
+                        .foregroundStyle(LinearGradient(colors: [Ops.tusk, Color(hex: 0x8FF3E8)],
+                                                        startPoint: .leading, endPoint: .trailing))
+                        .shadow(color: Ops.tusk.opacity(0.35), radius: 12)
+                }
+                .font(.system(size: 27, weight: .bold)).fontWidth(.expanded)
+                .multilineTextAlignment(.center)
+                HStack(spacing: 6) {
+                    readout("ROUTE", narwhal.route.uppercased(), Ops.routeColour(narwhal.route == "auto" ? "security" : narwhal.route))
+                    if !narwhal.notes.isEmpty {
+                        readout("NOTES", "\(narwhal.notes.filter(\.enabled).count)/\(narwhal.notes.count)", Ops.dim)
+                    }
+                    readout("WEB", narwhal.web ? "ON" : "OFF", narwhal.web ? Ops.ok : Ops.faint)
+                }
+                .padding(.top, 14)
             }
             .padding(.horizontal, 24)
-            Spacer()
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -1093,6 +1129,17 @@ struct NarwhalEmpty: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 3.6).repeatForever(autoreverses: true)) { float = true }
         }
+    }
+
+    private func readout(_ key: String, _ value: String, _ colour: Color) -> some View {
+        HStack(spacing: 5) {
+            Text(key).foregroundStyle(Ops.faint)
+            Text(value).foregroundStyle(colour)
+        }
+        .font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1)
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(Ops.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ops.line, lineWidth: 0.5))
     }
 
     private var greeting: String {
@@ -1105,6 +1152,41 @@ struct NarwhalEmpty: View {
 
 /// Small bubbles rising slowly behind the logo, each wobbling a little and
 /// fading out as it nears the top.
+/// Faint light falling through water from above, swaying slowly.
+struct NarwhalShafts: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
+            let t = tl.date.timeIntervalSinceReferenceDate
+            Canvas { ctx, size in
+                ctx.blendMode = .plusLighter
+                for i in 0..<5 {
+                    let k = Double(i)
+                    let sway = sin(t * 0.25 + k * 1.7) * 18
+                    let top = size.width * (0.18 + 0.17 * k) + sway
+                    let w = 14 + 10 * (0.5 + 0.5 * sin(k * 2.3))
+                    let lean = 60 + 20 * sin(k)
+                    var path = Path()
+                    path.move(to: CGPoint(x: top - w / 2, y: 0))
+                    path.addLine(to: CGPoint(x: top + w / 2, y: 0))
+                    path.addLine(to: CGPoint(x: top + w * 1.8 - lean, y: size.height))
+                    path.addLine(to: CGPoint(x: top - w * 1.8 - lean, y: size.height))
+                    path.closeSubpath()
+                    let pulse = 0.5 + 0.5 * sin(t * 0.4 + k * 2.1)
+                    ctx.opacity = 0.06 + 0.06 * pulse
+                    ctx.fill(path, with: .linearGradient(Gradient(colors: [Ops.tusk, Ops.tusk.opacity(0)]),
+                                                         startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                }
+            }
+            .blur(radius: 6)
+        }
+        // Brightest at the surface, gone by the time it reaches the words.
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.35),
+                                     .init(color: .clear, location: 0.62)],
+                             startPoint: .top, endPoint: .bottom))
+        .allowsHitTesting(false)
+    }
+}
+
 struct NarwhalBubbles: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
@@ -1137,6 +1219,24 @@ struct NarwhalBackdrop: View {
             LinearGradient(colors: [Ops.ink, Color(hex: 0x131418)], startPoint: .top, endPoint: .bottom)
             RadialGradient(colors: [Ops.tusk.opacity(0.05), .clear], center: .init(x: 0.5, y: 0.38),
                            startRadius: 0, endRadius: 420)
+            Canvas { ctx, size in
+                let step: CGFloat = 22
+                var y: CGFloat = step / 2
+                while y < size.height {
+                    var x: CGFloat = step / 2
+                    let fade = max(0, 1 - y / (size.height * 0.85))
+                    while x < size.width {
+                        let major = Int(x / step) % 4 == 0 && Int(y / step) % 4 == 0
+                        let d: CGFloat = major ? 1.6 : 1
+                        ctx.opacity = (major ? 0.16 : 0.07) * fade
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - d / 2, y: y - d / 2, width: d, height: d)),
+                                 with: .color(major ? Ops.tusk : .white))
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            .allowsHitTesting(false)
         }
     }
 }
@@ -1173,7 +1273,14 @@ struct UserBubble: View {
             Spacer(minLength: 48)
             Text(turn.text).font(.system(size: 15.5)).foregroundStyle(Ops.text).textSelection(.enabled)
                 .padding(.horizontal, 15).padding(.vertical, 10)
-                .background(Ops.raised, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background {
+                    let shape = UnevenRoundedRectangle(cornerRadii: .init(topLeading: 18, bottomLeading: 18,
+                                                                           bottomTrailing: 5, topTrailing: 18),
+                                                       style: .continuous)
+                    shape.fill(LinearGradient(colors: [Ops.raised, Ops.tusk.opacity(0.10)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(Ops.tusk.opacity(0.18), lineWidth: 0.75))
+                }
                 .opacity(turn.pending ? 0.6 : 1)
         }
     }
@@ -1200,7 +1307,7 @@ struct AnswerBlock: View {
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                                 .rotationEffect(.degrees(open ? 180 : 0))
                         }
-                        .font(.system(size: 13)).foregroundStyle(Ops.dim)
+                        .font(.system(size: 11.5, weight: .medium, design: .monospaced)).foregroundStyle(Ops.dim)
                         .padding(.horizontal, 11).padding(.vertical, 6)
                         .background(Ops.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
@@ -1266,11 +1373,21 @@ struct AnswerBlock: View {
                 .background(Ops.routeSoft(turn.route), in: Capsule())
             }
             if !live, !stats.isEmpty {
-                Text(stats).font(.system(size: 11.5)).foregroundStyle(Ops.faint).lineLimit(1).padding(.leading, 4)
+                ViewThatFits(in: .horizontal) {
+                    Text(stats)
+                    Text(shortStats)
+                    Text("")
+                }
+                .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Ops.faint)
+                .lineLimit(1).padding(.leading, 4)
             }
         }
         .font(.system(size: 13))
         .foregroundStyle(Ops.faint)
+    }
+
+    private var shortStats: String {
+        turn.tokS.map { String(format: "%.1f t/s", $0) } ?? turn.seconds.map { String(format: "%.1fs", $0) } ?? ""
     }
 
     private var stats: String {
@@ -1435,15 +1552,18 @@ struct CodePanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text(lang.isEmpty ? "code" : lang).font(Ops.mono(12))
+                Circle().fill(Ops.tusk).frame(width: 6, height: 6).shadow(color: Ops.tusk, radius: 3)
+                Text((lang.isEmpty ? "code" : lang).uppercased())
+                    .font(.system(size: 10.5, weight: .semibold, design: .monospaced)).tracking(1.4)
                 Spacer()
                 Button {
                     UIPasteboard.general.string = code
                     copied = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
                 } label: {
-                    Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 12))
+                    Label(copied ? "COPIED" : "COPY", systemImage: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(copied ? Ops.tusk : Ops.dim)
                 }
             }
             .foregroundStyle(Ops.dim)
@@ -1455,6 +1575,7 @@ struct CodePanel: View {
             }
         }
         .background(Ops.code)
+        .overlay(alignment: .leading) { Rectangle().fill(Ops.tusk.opacity(0.5)).frame(width: 2) }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ops.line, lineWidth: 1))
     }
@@ -1469,7 +1590,8 @@ struct NarwhalComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            TextField("", text: $draft, prompt: Text("Message Narwhal").foregroundStyle(Ops.faint), axis: .vertical)
+            TextField("", text: $draft, prompt: Text("› ").font(.system(size: 16, weight: .bold, design: .monospaced)).foregroundStyle(Ops.tusk.opacity(0.7))
+                        + Text("Message Narwhal").foregroundStyle(Ops.faint), axis: .vertical)
                 .lineLimit(1...7)
                 .font(.system(size: 16))
                 .foregroundStyle(Ops.text)
@@ -1569,8 +1691,10 @@ struct RootView: View {
             NarwhalView().tag(1)
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .ignoresSafeArea(.container, edges: .bottom)
-        .safeAreaInset(edge: .top, spacing: 0) { SectionToggle(page: $page) }
+        .ignoresSafeArea(.container, edges: [.top, .bottom])
+        // The switch floats over the pages, which draw their own
+        // background right up to the top of the screen.
+        .overlay(alignment: .top) { SectionToggle(page: $page) }
         .background(page == 0 ? Color.night : Ops.ink)
         .animation(.easeInOut(duration: 0.3), value: page)
     }
@@ -1583,8 +1707,10 @@ struct SectionToggle: View {
     var body: some View {
         let ops = page == 1
         HStack(spacing: 2) {
-            item("Marina", 0, colour: Color.accent)
-            item("Narwhal", 1, colour: Ops.tusk)
+            item("Marina", 0, colour: Color.accent,
+                 font: .system(size: 14, weight: .semibold, design: .serif), icon: "moon.stars.fill")
+            item("NARWHAL", 1, colour: Ops.tusk,
+                 font: .system(size: 11.5, weight: .bold, design: .monospaced), icon: nil)
         }
         .padding(3)
         .background(ops ? AnyShapeStyle(Ops.panel) : AnyShapeStyle(.ultraThinMaterial),
@@ -1593,19 +1719,20 @@ struct SectionToggle: View {
             .strokeBorder(ops ? Ops.line : .white.opacity(0.1), lineWidth: 0.5))
         .frame(maxWidth: .infinity)
         .padding(.top, 2).padding(.bottom, 4)
-        .background(alignment: .top) {
-            (ops ? Ops.ink : Color(red: 0.13, green: 0.11, blue: 0.24)).ignoresSafeArea(edges: .top)
-        }
     }
 
-    private func item(_ title: String, _ tag: Int, colour: Color) -> some View {
+    private func item(_ title: String, _ tag: Int, colour: Color, font: Font, icon: String?) -> some View {
         let on = page == tag
         return Button {
             withAnimation(.spring(duration: 0.35)) { page = tag }
         } label: {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(on ? Color.black : .white.opacity(0.7))
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.system(size: 10, weight: .semibold)) }
+                else { NarwhalMark(colour: on ? .black : Ops.tusk.opacity(0.8)).frame(width: 18, height: 10) }
+                Text(title).font(font).tracking(tag == 1 ? 1.2 : 0)
+            }
+                .foregroundStyle(on ? Color.black : .white.opacity(0.65))
+                .frame(height: 18)
                 .padding(.horizontal, 14).padding(.vertical, 6)
                 .background {
                     if on {
