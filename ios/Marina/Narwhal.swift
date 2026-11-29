@@ -1094,13 +1094,9 @@ struct NarwhalEmpty: View {
             .frame(height: 240)
             .accessibilityHidden(true)
             VStack(spacing: 6) {
-                HStack(spacing: 7) {
-                    Circle().fill(narwhal.online == false ? Ops.alert : Ops.tusk).frame(width: 6, height: 6)
-                        .shadow(color: narwhal.online == false ? Ops.alert : Ops.tusk, radius: 3)
-                    Text(greeting.uppercased())
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(1.6)
-                        .foregroundStyle(Ops.faint)
-                }
+                Text(greeting.uppercased())
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(1.6)
+                    .foregroundStyle(Ops.faint)
                 VStack(spacing: 0) {
                     Text("What are we")
                         .foregroundStyle(Ops.text)
@@ -1111,14 +1107,6 @@ struct NarwhalEmpty: View {
                 }
                 .font(.system(size: 27, weight: .bold)).fontWidth(.expanded)
                 .multilineTextAlignment(.center)
-                HStack(spacing: 6) {
-                    readout("ROUTE", narwhal.route.uppercased(), Ops.routeColour(narwhal.route == "auto" ? "security" : narwhal.route))
-                    if !narwhal.notes.isEmpty {
-                        readout("NOTES", "\(narwhal.notes.filter(\.enabled).count)/\(narwhal.notes.count)", Ops.dim)
-                    }
-                    readout("WEB", narwhal.web ? "ON" : "OFF", narwhal.web ? Ops.ok : Ops.faint)
-                }
-                .padding(.top, 14)
             }
             .padding(.horizontal, 24)
             Spacer()
@@ -1129,17 +1117,6 @@ struct NarwhalEmpty: View {
         .onAppear {
             withAnimation(.easeInOut(duration: 3.6).repeatForever(autoreverses: true)) { float = true }
         }
-    }
-
-    private func readout(_ key: String, _ value: String, _ colour: Color) -> some View {
-        HStack(spacing: 5) {
-            Text(key).foregroundStyle(Ops.faint)
-            Text(value).foregroundStyle(colour)
-        }
-        .font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1)
-        .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(Ops.panel.opacity(0.8), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Ops.line, lineWidth: 0.5))
     }
 
     private var greeting: String {
