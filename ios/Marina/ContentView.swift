@@ -204,9 +204,12 @@ struct Bubble: View {
                 .padding(.vertical, 2)
         case .you, .marina:
             let mine = message.role == .you
+            // Her *actions* are played on the avatar, never shown as text;
+            // a reply that is only an action leaves no bubble.
+            if !mine && spoken.isEmpty && !message.live { EmptyView() } else {
             HStack {
                 if mine { Spacer(minLength: 48) }
-                Text(rendered)
+                Text(shown)
                     .font(mine ? .body : .system(.body, design: .serif))
                     .lineSpacing(mine ? 0 : 2)
                     .padding(.horizontal, 14).padding(.vertical, 9)
@@ -224,30 +227,27 @@ struct Bubble: View {
                     }
                     .foregroundStyle(mine ? Color.black : Color.primary)
                     .overlay(alignment: .bottomTrailing) {
-                        if message.live && message.text.isEmpty { TypingDots().padding(10) }
+                        if message.live && shown.isEmpty { TypingDots().padding(10) }
                     }
-                    .frame(minWidth: message.live && message.text.isEmpty ? 54 : 0,
+                    .frame(minWidth: message.live && shown.isEmpty ? 54 : 0,
                            minHeight: 38, alignment: .leading)
                     .textSelection(.enabled)
                 if !mine { Spacer(minLength: 48) }
             }
+            }
         }
     }
 
-    /// Her *stage directions* in italics, like the Mac app's captions.
-    private var rendered: AttributedString {
-        var out = AttributedString()
-        var italic = false
-        for part in message.text.split(separator: "*", omittingEmptySubsequences: false) {
-            var piece = AttributedString(String(part))
-            if italic {
-                piece.font = .system(.body, design: .serif).italic()
-                piece.foregroundColor = Color.accent.opacity(0.85)
-            }
-            out += piece
-            italic.toggle()
-        }
-        return out
+    private var shown: String { message.role == .you ? message.text : spoken }
+
+    /// Her words with every *action* taken out (an unclosed one still
+    /// streaming in is dropped too), spaces tidied.
+    private var spoken: String {
+        let parts = message.text.split(separator: "*", omittingEmptySubsequences: false)
+        let words = parts.enumerated().filter { $0.offset % 2 == 0 }.map { String($0.element) }.joined(separator: " ")
+        return words.replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: " +([,.!?…])", with: "$1", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
