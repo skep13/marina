@@ -7,8 +7,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-TEAM="${TEAM:-[redacted-team]}"            # [redacted]'s personal team
-DEVICE="${DEVICE:-[redacted-udid]}"   # Jacob's iPhone 16
+# Your Apple ID's team and your iPhone's UDID, from ios/phone.local (not in git):
+#   TEAM=ABCDE12345
+#   DEVICE=00008140-...      (xcrun devicectl list devices)
+[[ -f phone.local ]] && source ./phone.local
+: "${TEAM:?set TEAM in ios/phone.local (your Apple ID's team id)}"
+: "${DEVICE:?set DEVICE in ios/phone.local (your iPhone's UDID)}"
 
 xcodegen generate --quiet
 rm -rf build/ota

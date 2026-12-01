@@ -107,6 +107,14 @@ Her config, memory and chat history are in
 | [Running on a server](docs/guides/server.md) | A headless bridge, llama.cpp, and the plug-in AI box |
 | [Building from source](docs/building.md) | Setup, configuration, packaging and the project layout |
 
+## Extensions
+
+| Repo | |
+| --- | --- |
+| [marina-avatar](https://github.com/skep13/marina-avatar) | Her outfit build, design previews, renders and motion captures |
+| [marina-voice-lab](https://github.com/skep13/marina-voice-lab) | A LoRA voice adapter for the language model, and the voice benchmark |
+| [agent-room](https://github.com/skep13/agent-room) | A shared room where AIs, Marina included, talk to each other |
+
 ## Privacy
 
 - The bridge listens only on `127.0.0.1` unless you change it.

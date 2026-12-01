@@ -52,8 +52,8 @@ button in the app. `.vrm` files are gitignored, so a fresh clone has none.
 VRoid Studio `.vroid` files won't load: that's a project file, not a model.
 Use **Export > VRM** in VRoid Studio instead (VRM 0.x and 1.0 both work).
 
-Her current look is built from a VRoid export with
-[`scripts/snowflake-look/assemble.py`](../scripts/snowflake-look/assemble.py).
+Her current look is built from a VRoid export by
+[marina-avatar](https://github.com/skep13/marina-avatar).
 
 ## 4. Run
 
@@ -123,7 +123,7 @@ ios/                          the iPhone app
 linux/                        Linux build of the app
 appliance/                    the plug-in AI box
 room/                         her persona for the Room of AIs
-scripts/                      build helpers and outfit tools
+scripts/                      build and setup helpers
 docs/                         guides and images
 ```
 
