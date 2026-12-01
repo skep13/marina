@@ -406,7 +406,7 @@ vision:
 
 tts:
   # Optional: convert her Kokoro speech to a character voice model with RVC
-  # (appliance/rvc). Off by default; plain Kokoro sounds more natural.
+  # (an RVC server; the old one was removed in d797bcb). Off by default; plain Kokoro sounds more natural.
   # rvc:
   #   url: "http://127.0.0.1:8790"
   provider: kokoro

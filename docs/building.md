@@ -122,9 +122,8 @@ app/
 ios/                          the iPhone app
 linux/                        Linux build of the app
 appliance/                    the plug-in AI box
-dot-bridge/                   an Echo Dot as her mic and speaker
 room/                         her persona for the Room of AIs
-scripts/                      build helpers, outfit tools, benchmarks
+scripts/                      build helpers and outfit tools
 docs/                         guides and images
 ```
 

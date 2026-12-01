@@ -224,7 +224,7 @@ def describe():
 
 
 def _rvc(wav):
-    """Kokoro's speech in her RVC voice (appliance/rvc), when `tts.rvc.url`
+    """Kokoro's speech in her RVC voice (an RVC server, e.g. the one removed in d797bcb), when `tts.rvc.url`
     is set. Same length, so the lip sync timings still fit. Anything wrong
     and she just speaks in plain Kokoro."""
     url = str((_tts.get("rvc") or {}).get("url") or "").rstrip("/")

@@ -25,6 +25,3 @@ installing it.
 She keeps her memory and personality there, and talks the way she would out
 loud, without `*actions*`. The Echo needs the bridge awake, so this suits a
 bridge on an always-on server more than a laptop.
-
-[`dot-bridge/`](../../dot-bridge/) has the setup for using the Echo Dot as
-her mic and speaker.

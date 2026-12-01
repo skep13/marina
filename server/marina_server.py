@@ -1390,7 +1390,7 @@ class TestChatIn(BaseModel):
 
 @app.post("/test/chat")
 def test_chat(body: TestChatIn):
-    """For docs/marina-bench/replay.py on this machine: her reply to a
+    """For the voice bench (skep13/marina-voice-lab, bench/replay.py) on this machine: her reply to a
     made-up conversation, with nothing kept."""
     reply = openai_api.rehearse(body.messages)
     if reply is None:
