@@ -73,7 +73,7 @@ find "$STAGE/python" -name '*.pyc' -delete 2>/dev/null || true
 echo "==> Copying the backend and its assets"
 rsync -a --exclude '__pycache__' --exclude 'tests' server "$STAGE/"
 rsync -a models/kokoro "$STAGE/models/"
-cp character_config.example.yaml "$STAGE/character_config.example.yaml"
+mkdir -p "$STAGE/config" && cp config/character_config.example.yaml "$STAGE/config/"
 
 echo "==> Building Marina.app"
 ( cd app && npx electron-builder --mac dir )

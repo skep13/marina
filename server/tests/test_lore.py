@@ -122,5 +122,5 @@ def test_accepts_entries_wrapper_and_comma_keys(entries):
 
 
 def test_example_file_loads():
-    raw = json.loads((Path(__file__).resolve().parents[2] / "lore.example.json").read_text())
+    raw = json.loads((Path(__file__).resolve().parents[2] / "config" / "lore.example.json").read_text())
     assert len(lore._normalise(raw)) == len(raw)

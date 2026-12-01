@@ -347,7 +347,7 @@ persona:
 # jokes, things that happened. Each entry in lore.json (next to her memory)
 # has trigger words; when one turns up in the last scan_depth messages, the
 # entry goes in front of her for that reply only, then rests for its
-# cooldown so she doesn't retell it. See lore.example.json for the format.
+# cooldown so she doesn't retell it. See config/lore.example.json for the format.
 # Off whenever recall is off (the presentation preset).
 lore:
   enabled: true
@@ -428,7 +428,7 @@ sovits_ping_config:
   api_url: "http://127.0.0.1:9880/tts"
   text_lang: en
   prompt_lang: en
-  ref_audio_path: "character_files/main_sample.wav"
+  ref_audio_path: "config/voice-sample.wav"
   prompt_text: "This is a sample voice for you to just get started with because it sounds kind of cute but just make sure this doesn't have long silences."
   text_split_method: "cut5"
   speed_factor: 1.0

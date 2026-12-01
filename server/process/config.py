@@ -27,7 +27,7 @@ REPO_ROOT = _env_path("MARINA_ROOT") or Path(__file__).resolve().parents[2]
 DATA_ROOT = _env_path("MARINA_DATA") or REPO_ROOT
 
 CONFIG_PATH = DATA_ROOT / "character_config.yaml"
-DEFAULT_CONFIG = REPO_ROOT / "character_config.example.yaml"
+DEFAULT_CONFIG = REPO_ROOT / "config" / "character_config.example.yaml"
 
 
 def _seed_config():
