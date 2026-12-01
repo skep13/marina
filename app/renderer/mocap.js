@@ -9,6 +9,8 @@
 // collide.js runs after both and keeps her arms out of her body.
 
 // Which clips an action from classifyAction() plays; one is picked at random.
+// No 'laugh' clip: it throws her ~20° back then ~30° forward, which looks like
+// she's falling over. *laughs* uses actions.js's small chest bounce instead.
 export const ACTION_CLIPS = {
   hugKnees: ['bashful'], hugSelf: ['rubShoulder'], hug: ['reach'],
   stretch: ['stretch', 'neckStretch'], cheer: ['excited', 'victory'],
@@ -21,7 +23,7 @@ export const ACTION_CLIPS = {
   yawn: ['yawn'], rubNeck: ['bashful'], wince: ['lookAway'],
   dismiss: ['dismiss', 'whatever'], leanBack: ['relief'],
   leanIn: ['handsForward', 'acknowledge'], shrug: ['shrug'],
-  laugh: ['laugh'], sighBody: ['relief'], startle: ['startle'],
+  sighBody: ['relief'], startle: ['startle'],
   nod: ['nod', 'nodThoughtful'], headShake: ['headShake', 'annoyed'],
   angry: ['angry'], sad: ['defeated'], lookAway: ['lookAway'], thankful: ['thankful'],
   agree: ['agree'], gesture: ['happyGesture', 'armGesture', 'acknowledge'],
