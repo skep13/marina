@@ -370,6 +370,8 @@ in the app. `.vrm` files are gitignored, so a fresh clone doesn't have one.
 proprietary binary inside, not a 3D model. In VRoid Studio go to Export > VRM
 instead. VRM 0.x and VRM 1.0 exports both load fine.
 
+Previews of her current outfit work are in [docs/outfit](docs/outfit).
+
 ### 4. Run
 
 Two terminals, no packaging step:
