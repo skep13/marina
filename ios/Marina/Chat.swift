@@ -10,6 +10,17 @@ struct Message: Identifiable, Equatable {
     var at = Date()
     var live = false        // still streaming in
     var unprompted = false  // she started it
+    var photo: UIImage? = nil   // a photo you sent her, this session
+    var sentPhoto = false       // you sent one (from history: the picture itself isn't kept)
+}
+
+/// How the bridge notes a photo in what you said.
+let photoNote = "(sent you a photo)"
+
+/// Text with the bridge's photo note taken off, and whether it had one.
+func withoutPhotoNote(_ text: String) -> (String, Bool) {
+    guard text.hasPrefix(photoNote) else { return (text, false) }
+    return (String(text.dropFirst(photoNote.count)).trimmingCharacters(in: .whitespaces), true)
 }
 
 /// One thing she did while working: a command, a file, a look at the screen.
@@ -185,9 +196,11 @@ final class Chat: ObservableObject {
         guard let past = try? await bridge.history() else { return }
         let iso = ISO8601DateFormatter()
         messages = past.suffix(40).map { m in
-            Message(role: m.role == "user" ? .you : .marina,
-                    text: m.content,
-                    at: m.at.flatMap { iso.date(from: $0) } ?? Date())
+            let (text, photo) = m.role == "user" ? withoutPhotoNote(m.content) : (m.content, false)
+            return Message(role: m.role == "user" ? .you : .marina,
+                           text: text,
+                           at: m.at.flatMap { iso.date(from: $0) } ?? Date(),
+                           sentPhoto: photo)
         }
     }
 
@@ -239,12 +252,25 @@ final class Chat: ObservableObject {
 
     // MARK: sending
 
-    func send(_ text: String) {
+    func send(_ text: String, photo: UIImage? = nil) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty || photo != nil else { return }
         interruptIfSpeaking()
-        messages.append(Message(role: .you, text: text))
-        run { try self.bridge.chat(text, speak: self.voiceOn) }
+        let jpeg = photo.flatMap { Self.jpeg($0) }
+        messages.append(Message(role: .you, text: text, live: jpeg != nil, photo: photo, sentPhoto: photo != nil))
+        run { try self.bridge.chat(text, speak: self.voiceOn, photo: jpeg) }
+    }
+
+    /// A photo at most 1280 points on its long side, as JPEG: the bridge
+    /// shrinks it again for the model, this just keeps the upload small.
+    static func jpeg(_ image: UIImage, edge: CGFloat = 1280) -> Data? {
+        let k = min(1, edge / max(image.size.width, image.size.height))
+        let size = CGSize(width: (image.size.width * k).rounded(), height: (image.size.height * k).rounded())
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return small.jpegData(compressionQuality: 0.8)
     }
 
     func sendVoice(_ file: URL) {
@@ -277,11 +303,12 @@ final class Chat: ObservableObject {
                     case "transcript", "start":
                         // What you said: a voice note's bubble gets its words, and
                         // something heard hands-free gets a bubble of its own.
-                        let said = ev.string(ev.type == "start" ? "transcript" : "text") ?? ""
-                        guard !said.isEmpty else { break }
+                        let (said, _) = withoutPhotoNote(ev.string(ev.type == "start" ? "transcript" : "text") ?? "")
                         if let i = messages.lastIndex(where: { $0.role == .you && $0.live }) {
-                            messages[i].text = said
+                            if !said.isEmpty || messages[i].photo == nil { messages[i].text = said }
                             messages[i].live = false
+                        } else if said.isEmpty {
+                            break
                         } else if messages.last?.role != .you || messages.last?.text != said {
                             messages.append(Message(role: .you, text: said))
                         }
@@ -425,7 +452,7 @@ final class Chat: ObservableObject {
             messages[i].live = false
             if messages[i].role == .marina, !messages[i].text.isEmpty { messages[i].text += " —" }
         }
-        messages.removeAll { $0.text.isEmpty || ($0.role == .you && $0.text == "…") }
+        messages.removeAll { ($0.text.isEmpty && !$0.sentPhoto) || ($0.role == .you && $0.text == "…") }
         voice.stop()
         Task {
             await avatar.stop()

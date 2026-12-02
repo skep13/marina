@@ -1,4 +1,5 @@
 import SwiftUI
+import PhotosUI
 
 extension Color {
     static let backdrop = Color(red: 0.078, green: 0.086, blue: 0.11)      // #14161c, the phone page's
@@ -209,6 +210,16 @@ struct Bubble: View {
             if !mine && spoken.isEmpty && !message.live { EmptyView() } else {
             HStack {
                 if mine { Spacer(minLength: 48) }
+                VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+                if let photo = message.photo {
+                    Image(uiImage: photo).resizable().scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 280)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.1)))
+                } else if message.sentPhoto {
+                    Label("Photo", systemImage: "photo").font(.caption).foregroundStyle(.white.opacity(0.55))
+                }
+                if !(mine && shown.isEmpty) {
                 Text(shown)
                     .font(mine ? .body : .system(.body, design: .serif))
                     .lineSpacing(mine ? 0 : 2)
@@ -232,6 +243,8 @@ struct Bubble: View {
                     .frame(minWidth: message.live && shown.isEmpty ? 54 : 0,
                            minHeight: 38, alignment: .leading)
                     .textSelection(.enabled)
+                }
+                }
                 if !mine { Spacer(minLength: 48) }
             }
             }
@@ -272,9 +285,40 @@ struct Composer: View {
     @State private var text = ""
     @FocusState private var focused: Bool
     @State private var pressing = false
+    @State private var pick: PhotosPickerItem?
+    @State private var photo: UIImage?
+
+    private var canSend: Bool { photo != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+        if let photo {
+            // The photo waiting to go with your next message.
+            ZStack(alignment: .topTrailing) {
+                Image(uiImage: photo).resizable().scaledToFill()
+                    .frame(width: 72, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                Button { self.photo = nil; pick = nil } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title3)
+                        .symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.6))
+                }
+                .offset(x: 6, y: -6)
+                .accessibilityLabel("Remove photo")
+            }
+            .padding(.leading, 16)
+            .transition(.scale.combined(with: .opacity))
+        }
         HStack(alignment: .bottom, spacing: 8) {
+            if !recorder.recording {
+                PhotosPicker(selection: $pick, matching: .images) {
+                    Image(systemName: "photo").font(.headline)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(Circle().strokeBorder(.white.opacity(0.08)))
+                }
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Send her a photo")
+            }
             if recorder.recording {
                 HStack(spacing: 8) {
                     Circle().fill(.red).frame(width: 10, height: 10)
@@ -302,7 +346,7 @@ struct Composer: View {
                     .animation(.easeOut(duration: 0.2), value: focused)
             }
 
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !canSend {
                 micButton
             } else {
                 Button(action: send) {
@@ -316,10 +360,20 @@ struct Composer: View {
                 .accessibilityLabel("Send")
             }
         }
+        }
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .animation(.spring(duration: 0.3), value: text.isEmpty)
+        .animation(.spring(duration: 0.3), value: canSend)
+        .animation(.spring(duration: 0.3), value: photo == nil)
+        .onChange(of: pick) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                    photo = image
+                }
+            }
+        }
     }
 
     private var micButton: some View {
@@ -351,9 +405,9 @@ struct Composer: View {
     }
 
     private func send() {
-        let t = text
-        text = ""
-        chat.send(t)
+        let t = text, p = photo
+        text = ""; photo = nil; pick = nil
+        chat.send(t, photo: p)
     }
 }
 

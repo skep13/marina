@@ -131,10 +131,13 @@ final class Bridge {
     // MARK: streams
 
     /// Her reply to a typed message, one sentence per chunk.
-    func chat(_ text: String, speak: Bool) throws -> AsyncThrowingStream<BridgeEvent, Error> {
+    /// A photo (JPEG) goes with the text for her to see.
+    func chat(_ text: String, speak: Bool, photo: Data? = nil) throws -> AsyncThrowingStream<BridgeEvent, Error> {
         var req = try request("chat/stream", method: "POST")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: ["text": text, "speak": speak])
+        var body: [String: Any] = ["text": text, "speak": speak]
+        if let photo { body["image"] = photo.base64EncodedString(); body["mime"] = "image/jpeg" }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
         return stream(req)
     }
 

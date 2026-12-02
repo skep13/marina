@@ -67,6 +67,7 @@ from process.vision.look import (
     ENABLED as VISION_ENABLED,
     MODEL as VISION_MODEL,
     VisionError,
+    _shrink as shrink_image,
     describe as describe_screen,
 )
 
@@ -96,8 +97,33 @@ def whisper():
 
 
 class ChatIn(BaseModel):
-    text: str
+    text: str = ""
     speak: bool = True
+    # A photo they sent with the message (base64, no data: prefix). She sees
+    # it with her own model this once; the history keeps only a note of it.
+    image: str | None = None
+    mime: str = "image/jpeg"
+
+
+PHOTO_NOTE = "(sent you a photo)"
+
+
+def _with_photo(body):
+    """The text to save and show, and what goes to the model: the text and
+    the photo together, or None when there's no photo (or it won't decode)."""
+    text = body.text.strip()
+    if not body.image:
+        return text, None
+    try:
+        raw = base64.b64decode(body.image, validate=False)
+    except Exception:
+        return text, None
+    raw, mime = shrink_image(raw)
+    print(f"[you] (photo, {len(raw)/1024:.0f} KB)", flush=True)
+    saved = f"{PHOTO_NOTE} {text}".strip()
+    url = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
+    return saved, [{"type": "text", "text": text or PHOTO_NOTE},
+                   {"type": "image_url", "image_url": {"url": url}}]
 
 
 def llm_error_message(e):
@@ -291,7 +317,7 @@ _answering = {"n": 0}   # replies to something you said, still streaming
 
 
 def _stream_reply(user_text, speak=True, transcript=None, extra_system=None,
-                  record=True):
+                  record=True, llm_input=None):
     """Stream the reply one sentence at a time. While it's answering you,
     nothing unprompted (a timer, an opener) starts: a new stream cancels
     the one before it, and that used to leave you with no answer."""
@@ -301,7 +327,8 @@ def _stream_reply(user_text, speak=True, transcript=None, extra_system=None,
     with _stream_lock:
         _answering["n"] += 1
     try:
-        yield from _stream_reply_now(user_text, speak, transcript, extra_system, record)
+        yield from _stream_reply_now(user_text, speak, transcript, extra_system, record,
+                                     llm_input)
     finally:
         with _stream_lock:
             _answering["n"] -= 1
@@ -313,7 +340,7 @@ def _answering_you():
 
 
 def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
-                      record=True):
+                      record=True, llm_input=None):
     """Stream the reply one sentence at a time, synthesizing as it goes."""
     with _stream_lock:
         _stream["id"] += 1
@@ -337,7 +364,8 @@ def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
     # Said out loud (a transcript) is talking; typed with her voice off is texting.
     channel = "voice" if transcript is not None and transcript == user_text else (
         "text" if not speak else None)
-    generator = llm_stream(user_text, extra_system=call.extra_for(user_text, extra_system, channel))
+    generator = llm_stream(llm_input if llm_input is not None else user_text,
+                           extra_system=call.extra_for(user_text, extra_system, channel))
 
     def emit(segment):
         nonlocal index
@@ -409,13 +437,13 @@ def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
 
 @app.post("/chat/stream")
 def chat_stream(body: ChatIn):
-    text = body.text.strip()
+    text, llm_input = _with_photo(body)
     if not text:
         return StreamingResponse(
             iter([_ndjson({"type": "error", "message": "Empty message."})]),
             media_type="application/x-ndjson")
     print(f"[you] {text}", flush=True)
-    return StreamingResponse(_stream_reply(text, body.speak),
+    return StreamingResponse(_stream_reply(text, body.speak, llm_input=llm_input),
                              media_type="application/x-ndjson")
 
 
