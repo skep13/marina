@@ -34,6 +34,13 @@ enum Settings {
         set { UserDefaults.standard.set(newValue, forKey: "noNameNeeded") }
     }
 
+    /// Hands-free: talking over her stops her, and what you said goes to her.
+    /// Only with headphones; see HandsFree.bargeAllowed.
+    static var bargeIn: Bool {
+        get { UserDefaults.standard.object(forKey: "bargeIn") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "bargeIn") }
+    }
+
     static var notifyOn: Bool {
         get { UserDefaults.standard.object(forKey: "notifyOn") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "notifyOn") }

@@ -56,6 +56,9 @@ final class Chat: ObservableObject {
     @Published var ask: Ask?
     @Published var preset = "default"
     @Published var presets: [Personality] = []
+    /// She doesn't speak up on her own (timers and reminders still come).
+    /// The bridge forgets it when it restarts, so it's read back on connect.
+    @Published var quiet = false
     struct Personality: Identifiable { let name: String; let label: String; var id: String { name } }
     @Published var voiceOn = Settings.voiceOn { didSet { Settings.voiceOn = voiceOn } }
 
@@ -76,6 +79,7 @@ final class Chat: ObservableObject {
         self.avatar = avatar
         bridge = Bridge(baseURL: URL(string: Settings.bridgeURL), token: Settings.token)
         handsFree.onPhrase = { [weak self] wav, follow in self?.hear(wav, follow: follow) }
+        handsFree.onBarge = { [weak self] in self?.bargedIn() ?? false }
     }
 
     // MARK: hands-free
@@ -172,6 +176,23 @@ final class Chat: ObservableObject {
         backchannelClips = (try? await bridge.backchannel()) ?? []
     }
 
+    /// For screens that talk to the bridge themselves, like her memory.
+    var api: Bridge { bridge }
+
+    func setQuiet(_ on: Bool) {
+        quiet = on
+        Task {
+            do {
+                try await bridge.post("idle/mute", json: ["muted": on])
+                note(on ? "Quiet: she won't start conversations until you turn this off."
+                        : "She can start conversations again.")
+            } catch {
+                quiet = !on
+                note("Couldn't change that: \(Self.describe(error))")
+            }
+        }
+    }
+
     func setPreset(_ name: String) {
         Task {
             try? await bridge.post("preset", json: ["name": name])
@@ -184,6 +205,7 @@ final class Chat: ObservableObject {
             let h = try await bridge.health()
             let model = h["model"] as? String ?? "ready"
             workspace = h["workspace"] as? String
+            quiet = (h["idle"] as? [String: Any])?["muted"] as? Bool ?? false
             link = .ok(model)
             if foreground || handsFree.on { presence(true) }
             if messages.isEmpty { await loadHistory() }
@@ -461,6 +483,17 @@ final class Chat: ObservableObject {
             await avatar.stop()
             try? await bridge.post("interrupt", json: ["chunks": said, "stop_work": stopWork])
         }
+    }
+
+    /// Hands-free heard you start talking over her: she stops mid-sentence
+    /// (only what she got out is kept), and listens. Work she's doing on a
+    /// computer carries on; that needs Stop.
+    private func bargedIn() -> Bool {
+        guard busy, !working else { return false }
+        interruptIfSpeaking()
+        busy = false
+        activity = nil
+        return true
     }
 
     func stop() {

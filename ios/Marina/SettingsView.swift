@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var token = Settings.token
     @State private var notify = Settings.notifyOn
     @State private var noName = Settings.noNameNeeded
+    @State private var bargeIn = Settings.bargeIn
     @State private var result: String?
     @State private var testing = false
 
@@ -47,6 +48,12 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    Toggle("Talk over her to interrupt", isOn: $bargeIn)
+                } footer: {
+                    Text("Hands-free: start talking while she speaks and she stops to listen. Only with headphones or AirPods; on the phone's speaker she'd hear herself.")
+                }
+
+                Section {
                     Toggle("Notify me when she messages first", isOn: $notify)
                 } footer: {
                     Text("Works while the app is open or recently closed. iPhone stops apps installed with a free Apple ID from getting push notifications.")
@@ -70,6 +77,7 @@ struct SettingsView: View {
         Settings.token = token
         Settings.notifyOn = notify
         Settings.noNameNeeded = noName
+        Settings.bargeIn = bargeIn
         chat.reconfigure()
     }
 

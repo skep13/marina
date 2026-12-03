@@ -13,6 +13,7 @@ struct ContentView: View {
     @EnvironmentObject var chat: Chat
     @EnvironmentObject var avatar: AvatarController
     @State private var showSettings = false
+    @State private var showMemory = false
     @State private var showAvatar = true
 
     var body: some View {
@@ -20,7 +21,7 @@ struct ContentView: View {
             NightSky(lively: chat.busy).ignoresSafeArea()
 
             VStack(spacing: 0) {
-                TopBar(showSettings: $showSettings, showAvatar: $showAvatar)
+                TopBar(showSettings: $showSettings, showMemory: $showMemory, showAvatar: $showAvatar)
                 if showAvatar {
                     ZStack(alignment: .bottom) {
                         Halo(bright: chat.busy)
@@ -55,6 +56,7 @@ struct ContentView: View {
             .padding(.top, 44)   // room for the Marina | Narwhal switch above
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showMemory) { MemoryView() }
         .alert(item: $chat.ask) { ask in
             Alert(title: Text(ask.where_ == "mac" ? "On your Mac" : "On \(chat.workspace ?? "her machine")"),
                   message: Text(ask.text),
@@ -68,6 +70,7 @@ struct TopBar: View {
     @EnvironmentObject var chat: Chat
     @EnvironmentObject var handsFree: HandsFree
     @Binding var showSettings: Bool
+    @Binding var showMemory: Bool
     @Binding var showAvatar: Bool
 
     var body: some View {
@@ -102,6 +105,10 @@ struct TopBar: View {
                         ForEach(chat.presets) { Text($0.label).tag($0.name) }
                     } label: { Label("Personality", systemImage: "theatermasks") }
                     .pickerStyle(.menu)
+                }
+                Button("What she remembers", systemImage: "brain") { showMemory = true }
+                Toggle(isOn: Binding(get: { chat.quiet }, set: { chat.setQuiet($0) })) {
+                    Label("Quiet: don't start conversations", systemImage: "moon.zzz")
                 }
                 Button("Settings", systemImage: "gearshape") { showSettings = true }
                 Button("Forget this conversation", systemImage: "arrow.counterclockwise", role: .destructive) { chat.forget() }

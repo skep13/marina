@@ -26,6 +26,19 @@ final class HandsFree: ObservableObject {
     /// Until when what you say counts as talking to her without her name.
     var followUntil = Date.distantPast
     var onPhrase: ((Data, Bool) -> Void)?
+    /// You started talking over her (see `bargeAllowed`): stop her now; the
+    /// phrase being cut out will follow through `onPhrase`. False: she can't
+    /// be stopped that way right now (she's working), so keep waiting.
+    var onBarge: (() -> Bool)?
+    /// Her voice isn't coming out of the phone's own speaker, so the mic can
+    /// listen while she talks without hearing her. Updated on route changes.
+    private var headphones = false
+    /// This phrase cut in on her, so it's for her without her name.
+    private var barged = false
+
+    /// Hands-free has no echo cancelling, so talking over her only works when
+    /// her voice is in your ears (AirPods, headphones) and not the speaker.
+    var bargeAllowed: Bool { Settings.bargeIn && headphones }
 
     private let engine = AVAudioEngine()
     private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000,
@@ -82,6 +95,14 @@ final class HandsFree: ObservableObject {
         engine.prepare()
         try engine.start()
         input = AVAudioSession.sharedInstance().currentRoute.inputs.first?.portName ?? "mic"
+        checkOutput()
+    }
+
+    private func checkOutput() {
+        let outs = AVAudioSession.sharedInstance().currentRoute.outputs
+        headphones = !outs.isEmpty && !outs.contains {
+            $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver
+        }
     }
 
     /// Phone calls and Siri take the mic; a mic plugged in or out changes
@@ -104,6 +125,7 @@ final class HandsFree: ObservableObject {
                                             object: nil, queue: .main) { [weak self] note in
             let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
                 .flatMap(AVAudioSession.RouteChangeReason.init)
+            Task { @MainActor in self?.checkOutput() }
             guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
             Task { @MainActor in self?.scheduleRestart() }
         })
@@ -164,15 +186,32 @@ final class HandsFree: ObservableObject {
 
     private func feed(_ samples: [Int16]) {
         guard on else { return }
-        let event = phrase.feed(samples, paused: paused)
+        // While she talks, listen only if you could talk over her, and then
+        // only for something clearly longer and louder than a cough.
+        let barging = paused && bargeAllowed
+        let event = phrase.feed(samples, paused: paused && !barging, strict: barging)
         // The meter needn't redraw the screen on every buffer.
         if abs(phrase.level - level) > 0.03 || phrase.level == 0 && level != 0 { level = phrase.level }
         switch event {
-        case .started: state = .hearing
+        case .started:
+            state = .hearing
+            if barging {
+                if onBarge?() == true {
+                    barged = true
+                    paused = false
+                } else {
+                    phrase.reset()
+                    state = .listening
+                }
+            }
         case .ended(let clip):
             state = .waiting
-            onPhrase?(Wav.make(clip, rate: 16_000), Date() < followUntil)
-        case .dropped: state = .listening
+            let follow = barged || Date() < followUntil
+            barged = false
+            onPhrase?(Wav.make(clip, rate: 16_000), follow)
+        case .dropped:
+            barged = false
+            state = .listening
         case nil: break
         }
     }
@@ -193,6 +232,9 @@ struct PhraseCutter {
     var endSilenceFrames = 30              // ~900 ms of quiet ends a phrase
     var maxFrames = 500                    // 15 s
     var prerollFrames = 10                 // 300 ms
+    // Talking over her: longer and louder, so a laugh or a bump doesn't stop her.
+    var bargeFrames = 12                   // ~360 ms
+    var bargeExtraDB: Float = 6
 
     private(set) var level: Float = 0
     private var floorDB: Float = -60
@@ -209,23 +251,23 @@ struct PhraseCutter {
         speaking = false; loud = 0; quiet = 0; frames = 0
     }
 
-    mutating func feed(_ samples: [Int16], paused: Bool) -> Event? {
+    mutating func feed(_ samples: [Int16], paused: Bool, strict: Bool = false) -> Event? {
         pending += samples
         var out: Event?
         while pending.count >= Self.frame {
             let f = Array(pending.prefix(Self.frame))
             pending.removeFirst(Self.frame)
-            if let e = step(f, paused: paused) { out = e }
+            if let e = step(f, paused: paused, strict: strict) { out = e }
         }
         return out
     }
 
-    private mutating func step(_ f: [Int16], paused: Bool) -> Event? {
+    private mutating func step(_ f: [Int16], paused: Bool, strict: Bool) -> Event? {
         var sum: Double = 0
         for s in f { let v = Double(s) / 32768; sum += v * v }
         let db = Float(10 * log10(sum / Double(f.count) + 1e-10))
         level = max(0, min(1, (db + 60) / 50))
-        let isLoud = db > max(floorDB + marginDB, -50)
+        let isLoud = db > max(floorDB + marginDB + (strict && !speaking ? bargeExtraDB : 0), -50)
 
         if paused { return nil }
 
@@ -233,9 +275,10 @@ struct PhraseCutter {
             // The room's noise: follow it down fast, up slowly.
             floorDB = db < floorDB ? 0.7 * floorDB + 0.3 * db : 0.995 * floorDB + 0.005 * db
             preroll.append(f)
-            if preroll.count > prerollFrames + minSpeechFrames { preroll.removeFirst() }
+            let need = strict ? bargeFrames : minSpeechFrames
+            if preroll.count > prerollFrames + need { preroll.removeFirst() }
             loud = isLoud ? loud + 1 : 0
-            if loud >= minSpeechFrames {
+            if loud >= need {
                 speaking = true
                 clip = preroll.flatMap { $0 }
                 preroll = []
