@@ -60,3 +60,4 @@ app/models/*.bak
 voice-preview/
 
 # LoRA data built from real chats with her: private
+/VERSION
