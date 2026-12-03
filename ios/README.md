@@ -14,9 +14,22 @@ never downloads them.
   when it's plugged in. Each phrase goes to her Whisper on lab3 (`/hear`);
   anything not said to her is dropped there. iOS shows the orange mic dot
   while it's on, and it costs battery.
-- **While she works** on lab2 (or your Mac) a panel shows each step, a live
-  view of lab2's screens (tap it for full size), and **Stop**, which also
-  kills the command she's running there.
+- **Talk over her** in hands-free and she stops mid-sentence to listen (only
+  what she got out is kept). This needs headphones or AirPods: hands-free has
+  no echo cancelling, so on the phone's speaker she'd hear herself. Off in
+  ⋯ › Settings › *Talk over her to interrupt*.
+- **⋯ › What she remembers**: her long-term memory, grouped and searchable.
+  Swipe to forget something; swipe the other way to keep something she
+  picked up herself (those are the first to go when she runs out of room);
+  or type something for her to remember.
+- **⋯ › Quiet** stops her starting conversations. Timers and reminders still
+  come. It stays on until you turn it off, across bridge restarts.
+- **Photos**: send one with a message and she sees it. Her history keeps a
+  one-line description of it, so she still knows what it was later.
+- **While she works** on her workspace (your PC, which the bridge calls
+  lab2, or your Mac) a panel shows each step, a live view of its screen
+  (tap it for full size), and **Stop**, which also kills the command she's
+  running there.
 - She answers sentence by sentence in her own voice, with lip sync. The
   speaker button turns her voice off and keeps the text.
 - It's the same conversation and memory as everywhere else: it talks to her

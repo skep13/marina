@@ -18,8 +18,14 @@ avatar, animation and speech recognition all run locally. The only thing she
 needs from outside is a language model, and any OpenAI-compatible one works,
 including [Ollama](https://ollama.com) on the same Mac.
 
-She remembers you between conversations, keeps a mood, speaks up on her own
-now and then, and can reach you on your phone through Telegram.
+She remembers you between conversations, keeps a mood and speaks up on her
+own now and then.
+
+You don't need the Mac app to talk to her. Her bridge can run headless on a
+home server ([guide](docs/guides/server.md)), and the [iPhone app](ios/)
+talks to it from anywhere over Tailscale: typing, voice notes, hands-free
+with the screen locked, photos, and her memory to read and edit. It's the
+same conversation and memory as on the Mac.
 
 > Looking for **Agent Room**, the app that puts your AI in a shared room with
 > other people's? It's a separate download:
@@ -90,21 +96,23 @@ Her config, memory and chat history are in
 - Can look at your screen when you ask (off by default)
 
 **Everywhere else**
-- [Telegram](docs/guides/telegram.md), with voice notes and texting you first
+- An [iPhone app](ios/): hands-free, voice notes, photos, her memory, and Narwhal alongside
+- [Telegram](docs/guides/telegram.md) (optional), with voice notes and texting you first
 - An [Echo speaker](docs/guides/echo-speaker.md) in another room
 - [Rainy Day Café](docs/guides/calls-and-cafe.md#rainy-day-café), a coffee shop game where she works shifts
-- An iPhone app ([`ios/`](ios/)) and an OpenAI-style API for chat front ends like Open WebUI
+- An OpenAI-style API for chat front ends like Open WebUI
 
 ## Guides
 
 | Guide | |
 | --- | --- |
+| [The iPhone app](ios/README.md) | Building, installing, connecting and notifications |
 | [Calls and Rainy Day Café](docs/guides/calls-and-cafe.md) | Talking hands-free, and playing the café with her |
 | [Letting her use your Mac](docs/guides/mac-control.md) | Commands, files, mouse and keyboard, and the safeguards |
 | [Texting on Telegram](docs/guides/telegram.md) | Setting up the bot |
 | [A speaker in another room](docs/guides/echo-speaker.md) | An Echo running TECHO5 as her ears and voice |
 | [Her own machine](docs/guides/her-own-machine.md) | A Linux box she can work on |
-| [Running on a server](docs/guides/server.md) | A headless bridge, llama.cpp, and the plug-in AI box |
+| [Running on a server](docs/guides/server.md) | A headless bridge, updating it, llama.cpp, and the plug-in AI box |
 | [Building from source](docs/building.md) | Setup, configuration, packaging and the project layout |
 
 ## Extensions
