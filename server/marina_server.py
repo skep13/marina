@@ -61,13 +61,13 @@ from process import push
 from process import mood as her_mood
 from process import state as her_state
 from process import ratings
+from process import photo
 from process.tools import registry as tools
 from process.memory import store as memory
 from process.vision.look import (
     ENABLED as VISION_ENABLED,
     MODEL as VISION_MODEL,
     VisionError,
-    _shrink as shrink_image,
     describe as describe_screen,
 )
 
@@ -103,27 +103,6 @@ class ChatIn(BaseModel):
     # it with her own model this once; the history keeps only a note of it.
     image: str | None = None
     mime: str = "image/jpeg"
-
-
-PHOTO_NOTE = "(sent you a photo)"
-
-
-def _with_photo(body):
-    """The text to save and show, and what goes to the model: the text and
-    the photo together, or None when there's no photo (or it won't decode)."""
-    text = body.text.strip()
-    if not body.image:
-        return text, None
-    try:
-        raw = base64.b64decode(body.image, validate=False)
-    except Exception:
-        return text, None
-    raw, mime = shrink_image(raw)
-    print(f"[you] (photo, {len(raw)/1024:.0f} KB)", flush=True)
-    saved = f"{PHOTO_NOTE} {text}".strip()
-    url = f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
-    return saved, [{"type": "text", "text": text or PHOTO_NOTE},
-                   {"type": "image_url", "image_url": {"url": url}}]
 
 
 def llm_error_message(e):
@@ -206,10 +185,30 @@ def backchannel():
     return {"preset": cfg.preset(), "clips": _backchannel_cache[key]}
 
 
+def _version():
+    """Which code this is: the VERSION file scripts/deploy-lab3.sh writes,
+    or the commit, in a checkout."""
+    try:
+        return (REPO_ROOT / "VERSION").read_text().strip() or None
+    except OSError:
+        pass
+    try:
+        import subprocess
+        out = subprocess.run(["git", "-C", str(REPO_ROOT), "describe", "--always", "--dirty"],
+                             capture_output=True, text=True, timeout=2)
+        return out.stdout.strip() or None
+    except Exception:
+        return None
+
+
+_VERSION = _version()
+
+
 @app.get("/health")
 def health():
     return {
         "ok": True,
+        "version": _VERSION,
         "model": active_model(),
         "llm_endpoint": describe_endpoint(),
         "llm_using": active_endpoint(),
@@ -317,7 +316,7 @@ _answering = {"n": 0}   # replies to something you said, still streaming
 
 
 def _stream_reply(user_text, speak=True, transcript=None, extra_system=None,
-                  record=True, llm_input=None):
+                  record=True, llm_input=None, save_as=None):
     """Stream the reply one sentence at a time. While it's answering you,
     nothing unprompted (a timer, an opener) starts: a new stream cancels
     the one before it, and that used to leave you with no answer."""
@@ -328,7 +327,7 @@ def _stream_reply(user_text, speak=True, transcript=None, extra_system=None,
         _answering["n"] += 1
     try:
         yield from _stream_reply_now(user_text, speak, transcript, extra_system, record,
-                                     llm_input)
+                                     llm_input, save_as)
     finally:
         with _stream_lock:
             _answering["n"] -= 1
@@ -340,8 +339,10 @@ def _answering_you():
 
 
 def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
-                      record=True, llm_input=None):
-    """Stream the reply one sentence at a time, synthesizing as it goes."""
+                      record=True, llm_input=None, save_as=None):
+    """Stream the reply one sentence at a time, synthesizing as it goes.
+    `save_as(wait)`, if given, gives the text to save for what they said
+    (a photo's description, which may still be on its way)."""
     with _stream_lock:
         _stream["id"] += 1
         _stream["stop_at"] = None
@@ -408,13 +409,13 @@ def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
         heard = " ".join(spoken)
         print(f"[marina] (app hung up after {index} sentence(s)) {heard}", flush=True)
         if record:
-            save_turn(user_text, (heard + " —") if heard else "")
+            save_turn(save_as(0) if save_as else user_text, (heard + " —") if heard else "")
         raise
     except Exception as e:
         message = llm_error_message(e)
         print(f"[llm] {message}", flush=True)
         if record:
-            save_turn(user_text, " ".join(spoken))
+            save_turn(save_as(0) if save_as else user_text, " ".join(spoken))
         yield _ndjson({"type": "error", "message": message})
         return
 
@@ -427,7 +428,7 @@ def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
         heard = " ".join(spoken)
 
     if record:
-        save_turn(user_text, heard)
+        save_turn(save_as() if save_as else user_text, heard)
     idle.note_interaction()
 
     print(f"[marina] {heard}", flush=True)
@@ -437,13 +438,15 @@ def _stream_reply_now(user_text, speak=True, transcript=None, extra_system=None,
 
 @app.post("/chat/stream")
 def chat_stream(body: ChatIn):
-    text, llm_input = _with_photo(body)
+    text, llm_input, url = photo.read(body.text, body.image)
     if not text:
         return StreamingResponse(
             iter([_ndjson({"type": "error", "message": "Empty message."})]),
             media_type="application/x-ndjson")
     print(f"[you] {text}", flush=True)
-    return StreamingResponse(_stream_reply(text, body.speak, llm_input=llm_input),
+    save_as = photo.describe_later(url, body.text) if url else None
+    return StreamingResponse(_stream_reply(text, body.speak, llm_input=llm_input,
+                                           save_as=save_as),
                              media_type="application/x-ndjson")
 
 

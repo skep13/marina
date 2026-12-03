@@ -17,10 +17,13 @@ struct Message: Identifiable, Equatable {
 /// How the bridge notes a photo in what you said.
 let photoNote = "(sent you a photo)"
 
-/// Text with the bridge's photo note taken off, and whether it had one.
+/// Text with the bridge's photo note taken off, and whether it had one. The
+/// saved note can carry her description of the photo, "(sent you a photo: a
+/// grey cat) look", which is for her memory, not your bubble.
 func withoutPhotoNote(_ text: String) -> (String, Bool) {
-    guard text.hasPrefix(photoNote) else { return (text, false) }
-    return (String(text.dropFirst(photoNote.count)).trimmingCharacters(in: .whitespaces), true)
+    let open = String(photoNote.dropLast())   // "(sent you a photo"
+    guard text.hasPrefix(open), let close = text.firstIndex(of: ")") else { return (text, false) }
+    return (String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces), true)
 }
 
 /// One thing she did while working: a command, a file, a look at the screen.
