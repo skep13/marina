@@ -272,7 +272,8 @@ def test_endpoints(tmp_path, monkeypatch):
     fastapi = pytest.importorskip("fastapi.testclient")
     import marina_server
     h = ns.Hub(path=tmp_path / "n.db", client=FakeClient())
-    monkeypatch.setattr(marina_server, "_narwhal_hub", lambda: h)
+    from routes import narwhal as narwhal_routes
+    monkeypatch.setattr(narwhal_routes, "_narwhal_hub", lambda: h)
     c = fastapi.TestClient(marina_server.app)
     sid = c.post("/narwhal/sessions", json={}).json()["id"]
     r = c.post(f"/narwhal/sessions/{sid}/messages", json={"text": "refactor this python function"})

@@ -19,22 +19,18 @@ sys.path.insert(0, str(REPO_ROOT / "server"))
 from fastapi import FastAPI, File, Query, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
-from openai import APIConnectionError
 from pydantic import BaseModel
 
 from process.asr_func.asr_push_to_talk import build_model, transcribe_audio, transcribe_file
 from process.asr_func.listen import Ear, wake_match
 from process.asr_func.recorder import Recorder
 from process.asr_func.vad import VAD
-from process.config import CONFIG_PATH, load_config
+from process.config import load_config
 from process.llm_funcs.llm_scr import (
     Activity,
     active_endpoint,
     active_model,
-    append_local,
     describe_endpoint,
-    load_local_history,
-    reset_local_history,
     llm_response,
     llm_stream,
     note_exchange,
@@ -59,9 +55,12 @@ from process import call
 from process import notice
 from process import push
 from process import mood as her_mood
-from process import state as her_state
-from process import ratings
 from process import photo
+from process.errors import llm_error_message
+from routes import memory as memory_routes
+from routes import narwhal as narwhal_routes
+from routes import settings as settings_routes
+from routes.settings import barge_enabled as _barge_enabled
 from process.tools import registry as tools
 from process.memory import store as memory
 from process.vision.look import (
@@ -81,6 +80,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+for _routes in (narwhal_routes, settings_routes, memory_routes):
+    app.include_router(_routes.router)
 
 _whisper = None
 recorder = Recorder()
@@ -103,25 +105,6 @@ class ChatIn(BaseModel):
     # it with her own model this once; the history keeps only a note of it.
     image: str | None = None
     mime: str = "image/jpeg"
-
-
-def llm_error_message(e):
-    msg = getattr(getattr(e, "response", None), "text", "") or str(e)
-    if "invalid_api_key" in msg or "Incorrect API key" in msg:
-        return f"That API key was rejected. Set llm.api_key in {CONFIG_PATH}."
-    if "rate_limit" in msg or "429" in msg:
-        return "The endpoint rate-limited the request. Wait a moment and try again."
-    if isinstance(e, APIConnectionError) or "Connection" in type(e).__name__:
-        if backend.mode() == "auto" and len(backend.BACKENDS) > 1:
-            tried = ", ".join(f"{b['label']} ({b['base_url'] or 'OpenAI'})"
-                              for b in backend.BACKENDS)
-            return f"None of Marina's brains answered. Tried {tried}."
-        return (
-            f"No language model answered at {describe_endpoint()}. Marina needs "
-            "one to talk. Install Ollama and run 'ollama pull llama3.2:3b', or "
-            f"point llm.base_url at any OpenAI-compatible server in {CONFIG_PATH}."
-        )
-    return f"LLM call failed: {type(e).__name__}: {str(e)[:200]}"
 
 
 def _respond(user_text, speak, transcript=None):
@@ -448,220 +431,6 @@ def chat_stream(body: ChatIn):
     return StreamingResponse(_stream_reply(text, body.speak, llm_input=llm_input,
                                            save_as=save_as),
                              media_type="application/x-ndjson")
-
-
-class NarwhalIn(BaseModel):
-    messages: list[dict]
-
-
-@app.post("/narwhal/stream")
-def narwhal_stream(body: NarwhalIn):
-    """Narwhal for the Moonwake app: the narwhal model on her own llama-swap,
-    through this bridge so the phone needs no model key. See process/narwhal.py."""
-    from process import narwhal
-    from process.llm_funcs.llm_scr import _clients
-    return StreamingResponse(narwhal.stream(_clients["server"], body.messages, llm_error_message),
-                             media_type="application/x-ndjson")
-
-
-# Narwhal's synced sessions: kept here on lab3 so the phone and the Mac share
-# them, with replies that run on the bridge and can be watched from either.
-# See process/narwhal_sessions.py.
-
-def _narwhal_hub():
-    from process import narwhal_sessions
-    from process.llm_funcs.llm_scr import _clients
-    return narwhal_sessions.hub(client=lambda: _clients["server"], error_message=llm_error_message)
-
-
-def _narwhal_call(fn, *args):
-    from process import narwhal_sessions as ns
-    try:
-        return fn(*args)
-    except ns.NotFound:
-        return JSONResponse({"error": "no such session"}, status_code=404)
-    except ns.Busy:
-        return JSONResponse({"error": "still answering"}, status_code=409)
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=400)
-
-
-class NarwhalSessionIn(BaseModel):
-    title: str | None = None
-
-
-class NarwhalImportIn(BaseModel):
-    title: str | None = None
-    turns: list[dict] = []
-
-
-class NarwhalMessageIn(BaseModel):
-    text: str
-    route: str = "auto"      # auto, security, code or claude
-    mode: str | None = None  # claude: acceptEdits, bypassPermissions or plan
-    model: str | None = None # claude: opus, sonnet, haiku, fable (or its default)
-    effort: str | None = None # claude: low, medium, high, xhigh, max (or its default)
-    think: str | None = None  # lab3 models: "quick" answers without thinking first
-    web: bool | None = None   # lab3 models: may search the web (SearXNG)
-    mac: bool | None = None   # lab3 models: may use the Mac's files (the Mac app runs the tools)
-
-
-@app.get("/narwhal/sessions")
-def narwhal_sessions_list():
-    return {"sessions": _narwhal_hub().list()}
-
-
-@app.post("/narwhal/sessions")
-def narwhal_session_create(body: NarwhalSessionIn):
-    return _narwhal_hub().create(body.title)
-
-
-@app.post("/narwhal/sessions/import")
-def narwhal_session_import(body: NarwhalImportIn):
-    return _narwhal_hub().import_turns(body.title, body.turns)
-
-
-@app.get("/narwhal/sessions/{sid}")
-def narwhal_session_get(sid: str):
-    return _narwhal_call(_narwhal_hub().get, sid)
-
-
-@app.patch("/narwhal/sessions/{sid}")
-def narwhal_session_rename(sid: str, body: NarwhalSessionIn):
-    return _narwhal_call(_narwhal_hub().rename, sid, body.title or "")
-
-
-@app.delete("/narwhal/sessions/{sid}")
-def narwhal_session_delete(sid: str):
-    r = _narwhal_call(_narwhal_hub().delete, sid)
-    return r if isinstance(r, JSONResponse) else {"ok": True}
-
-
-@app.post("/narwhal/sessions/{sid}/messages")
-def narwhal_session_send(sid: str, body: NarwhalMessageIn):
-    return _narwhal_call(_narwhal_hub().send, sid, body.text, body.route, body.mode, body.model, body.effort,
-                        body.think, body.web, body.mac)
-
-
-class NarwhalAppendIn(BaseModel):
-    text: str
-    reply: dict = {}
-
-
-@app.post("/narwhal/sessions/{sid}/append")
-def narwhal_session_append(sid: str, body: NarwhalAppendIn):
-    """A finished Claude Code exchange from the Mac, stored so it syncs."""
-    return _narwhal_call(_narwhal_hub().append, sid, body.text, body.reply)
-
-
-class NarwhalProfileIn(BaseModel):
-    name: str | None = None
-    color: str | None = None
-    avatar: str | None = None  # data:image/png|jpeg;base64,..., or "" to remove
-
-
-@app.get("/narwhal/profile")
-def narwhal_profile():
-    """The owner's profile (name, colour, photo), shared by the apps."""
-    return _narwhal_hub().profile()
-
-
-@app.put("/narwhal/profile")
-def narwhal_profile_set(body: NarwhalProfileIn):
-    return _narwhal_call(_narwhal_hub().set_profile, body.name, body.color, body.avatar)
-
-
-class NarwhalToolResultIn(BaseModel):
-    result: str
-
-
-@app.post("/narwhal/tools/{tid}")
-def narwhal_tool_result(tid: str, body: NarwhalToolResultIn):
-    """The Mac app's answer to a "mac_tool" request (see process/narwhal_mac.py)."""
-    from process import narwhal_sessions as ns
-    try:
-        return _narwhal_hub().tool_result(tid, body.result)
-    except ns.NotFound:
-        return JSONResponse({"error": "that request is over"}, status_code=404)
-
-
-@app.get("/narwhal/claude/usage")
-def narwhal_claude_usage():
-    """How much of the Claude plan is used, as Claude Code last reported."""
-    return {"usage": _narwhal_hub().claude_usage()}
-
-
-@app.post("/narwhal/claude/usage")
-def narwhal_claude_usage_set(body: dict):
-    """The Mac reports what its own Claude Code runs saw (same plan)."""
-    from process import narwhal_claude
-    u = narwhal_claude.plan_usage(body.get("rate_limit_info"), body.get("at"))
-    return {"usage": _narwhal_hub().set_claude_usage(u)}
-
-
-@app.post("/narwhal/sessions/{sid}/stop")
-def narwhal_session_stop(sid: str):
-    return {"stopped": _narwhal_hub().stop(sid)}
-
-
-@app.get("/narwhal/sessions/{sid}/follow")
-def narwhal_session_follow(sid: str, after: int | None = None):
-    from process import narwhal_sessions as ns
-    hub = _narwhal_hub()
-    gen = hub.follow(sid, after)
-    try:
-        first = next(gen)
-    except ns.NotFound:
-        return JSONResponse({"error": "no such session"}, status_code=404)
-
-    def lines():
-        yield from ns.ndjson([first])
-        yield from ns.ndjson(gen)
-    return StreamingResponse(lines(), media_type="application/x-ndjson")
-
-
-@app.get("/narwhal/watch")
-def narwhal_watch():
-    from process import narwhal_sessions as ns
-    return StreamingResponse(ns.ndjson(_narwhal_hub().watch()), media_type="application/x-ndjson")
-
-
-class NarwhalNoteIn(BaseModel):
-    title: str | None = None
-    body: str | None = None
-    enabled: bool | None = None
-
-
-@app.get("/narwhal/notes")
-def narwhal_notes():
-    """Notes the owner writes for Narwhal to remember (projects, layouts,
-    addresses); they go to the model with every message."""
-    return _narwhal_hub().notes()
-
-
-@app.post("/narwhal/notes")
-def narwhal_note_add(body: NarwhalNoteIn):
-    return _narwhal_call(_narwhal_hub().add_note, body.title or "", body.body or "",
-                         True if body.enabled is None else body.enabled)
-
-
-@app.patch("/narwhal/notes/{nid}")
-def narwhal_note_update(nid: str, body: NarwhalNoteIn):
-    return _narwhal_call(_narwhal_hub().update_note, nid, body.title, body.body, body.enabled)
-
-
-@app.delete("/narwhal/notes/{nid}")
-def narwhal_note_delete(nid: str):
-    r = _narwhal_call(_narwhal_hub().delete_note, nid)
-    return r if isinstance(r, JSONResponse) else {"ok": True}
-
-
-@app.get("/narwhal/route")
-def narwhal_route_preview(text: str, last: str | None = None):
-    """Which model a message would go to, for the composer's hint."""
-    from process import narwhal_route as nr
-    route, reason = nr.choose(text, last)
-    return {"route": route, "model": nr.model_for(route), "label": nr.label_for(route), "reason": reason}
 
 
 class InterruptIn(BaseModel):
@@ -1140,12 +909,6 @@ def listen_cancel():
 _barge = config.get("barge_in") or {}
 
 
-def _barge_enabled():
-    """Read on every call: presentation mode turns it off, since a busy room
-    would keep cutting her off."""
-    return bool(cfg.setting("barge_in", "enabled", True))
-
-
 def _make_vad():
     from process.asr_func.recorder import SAMPLERATE
 
@@ -1293,175 +1056,6 @@ def see(body: SeeIn):
     return out
 
 
-def _list_models(base_url, api_key):
-    if not base_url:
-        return []
-    try:
-        from openai import OpenAI
-        c = OpenAI(api_key=api_key or "not-needed", base_url=base_url,
-                   timeout=4.0, max_retries=0)
-        return sorted(m.id for m in c.models.list().data)
-    except Exception:
-        return []
-
-
-@app.get("/models")
-def models_list():
-    from concurrent.futures import ThreadPoolExecutor
-    # Ask every backend at once, so one box that is off costs 4 seconds total
-    # rather than 4 seconds each.
-    with ThreadPoolExecutor(len(backend.BACKENDS)) as pool:
-        found = list(pool.map(
-            lambda b: _list_models(b["base_url"], b["api_key"]), backend.BACKENDS))
-    out = {b["name"]: m for b, m in zip(backend.BACKENDS, found)}
-    out.update({
-        "backends": [{"name": b["name"], "label": b["label"], "models": m}
-                     for b, m in zip(backend.BACKENDS, found)],
-        "selected": backend.models(),
-        "mode": backend.mode(),
-        "current": backend.current(),
-        **_preset_info(),
-    })
-    return out
-
-
-class ModelIn(BaseModel):
-    backend: str
-    model: str
-
-
-@app.post("/model")
-def model_set(body: ModelIn):
-    try:
-        backend.set_model(body.backend, body.model)
-        backend.set_mode(body.backend)
-    except ValueError as e:
-        return {"ok": False, "error": str(e)}
-    print(f"[llm] using {body.model} on {body.backend}", flush=True)
-    return {"ok": True, "backend": body.backend, "model": body.model,
-            "mode": backend.mode()}
-
-
-class BackendIn(BaseModel):
-    mode: str
-
-
-@app.get("/backend")
-def backend_get():
-    return {
-        "mode": backend.mode(),
-        "current": backend.current(),
-        "choices": list(backend.VALID),
-    }
-
-
-@app.post("/backend")
-def backend_set(body: BackendIn):
-    try:
-        backend.set_mode(body.mode)
-    except ValueError as e:
-        return {"ok": False, "error": str(e), "mode": backend.mode()}
-    print(f"[llm] backend switched to {backend.mode()}", flush=True)
-    return {"ok": True, "mode": backend.mode(), "current": backend.current()}
-
-
-def _preset_info():
-    return {
-        "preset": cfg.preset(),
-        "presets": [{"name": n, "label": cfg.preset_label(n)} for n in cfg.presets()],
-    }
-
-
-@app.get("/preset")
-def preset_get():
-    return _preset_info()
-
-
-class PresetIn(BaseModel):
-    name: str
-
-
-@app.post("/preset")
-def preset_set(body: PresetIn):
-    try:
-        cfg.set_preset(body.name)
-    except ValueError as e:
-        return {"ok": False, "error": str(e), **_preset_info()}
-    print(f"[config] personality switched to {cfg.preset_label(cfg.preset())}", flush=True)
-    return {"ok": True, **_preset_info(), "idle": idle.status(),
-            "barge_in": _barge_enabled()}
-
-
-class MemoryIn(BaseModel):
-    text: str
-
-
-@app.get("/memory")
-def memory_list():
-    facts = sorted(memory.all_facts(), key=lambda f: f.get("updated", ""), reverse=True)
-    return {"count": len(facts), "facts": facts, "ratings": ratings.counts()}
-
-
-@app.get("/memory/view")
-def memory_view():
-    """The page behind "What she remembers…" in her menu."""
-    from fastapi.responses import HTMLResponse
-    from process.memory_page import HTML
-    return HTMLResponse(HTML)
-
-
-@app.post("/memory/{fact_id}/pin")
-def memory_pin(fact_id: str):
-    return {"ok": memory.pin(fact_id)}
-
-
-class TestChatIn(BaseModel):
-    messages: list[dict]
-
-
-@app.post("/test/chat")
-def test_chat(body: TestChatIn):
-    """For the voice bench (skep13/marina-voice-lab, bench/replay.py) on this machine: her reply to a
-    made-up conversation, with nothing kept."""
-    reply = openai_api.rehearse(body.messages)
-    if reply is None:
-        return JSONResponse({"error": "The last message has to be from the user."},
-                            status_code=400)
-    return {"reply": reply}
-
-
-class RateIn(BaseModel):
-    good: bool
-    note: str = ""
-
-
-@app.post("/rate")
-def rate_reply(body: RateIn):
-    """Thumbs up or down on her last reply, saved with the exchange."""
-    from process.llm_funcs.llm_scr import load_history
-    entry = ratings.rate(body.good, load_history(), active_model(), body.note)
-    if entry:
-        print(f"[rated] {'good' if body.good else 'bad'}: {entry['her'][:80]}", flush=True)
-    return {"ok": bool(entry), **ratings.counts()}
-
-
-@app.post("/memory")
-def memory_add(body: MemoryIn):
-    fact = memory.add(body.text, source="manual")
-    return {"ok": True, "added": fact, "duplicate": fact is None}
-
-
-@app.delete("/memory/{fact_id}")
-def memory_delete(fact_id: str):
-    return {"ok": memory.remove(fact_id)}
-
-
-@app.delete("/memory")
-def memory_clear():
-    memory.clear()
-    return {"ok": True}
-
-
 # Her memory and the personal conversation, served to the other bridges
 # (see process.shared). Only reachable from the network with the token.
 
@@ -1497,82 +1091,6 @@ async def shared_guard(request, call_next):
         from process.llm_funcs.llm_scr import refresh_memory_block
         refresh_memory_block()
     return response
-
-
-class SharedFactIn(BaseModel):
-    text: str
-    source: str = "auto"
-    due: str | None = None
-
-
-class SharedTurnIn(BaseModel):
-    messages: list[dict]
-
-
-@app.get("/shared/memory")
-def shared_memory():
-    return memory.local_facts()
-
-
-@app.post("/shared/memory")
-def shared_memory_add(body: SharedFactIn):
-    fact = memory.local_add(body.text, source=body.source, due=body.due)
-    if fact:
-        print(f"[memory] +{fact['text']} (from another bridge)", flush=True)
-    return {"fact": fact}
-
-
-@app.post("/shared/memory/{fact_id}/pin")
-def shared_memory_pin(fact_id: str):
-    return {"ok": memory.local_pin(fact_id)}
-
-
-class SharedStateIn(BaseModel):
-    value: object = None
-
-
-@app.get("/shared/state/{key}")
-def shared_state(key: str):
-    return {"value": her_state.local_get(key)}
-
-
-@app.post("/shared/state/{key}")
-def shared_state_put(key: str, body: SharedStateIn):
-    her_state.local_put(key, body.value)
-    return {"ok": True}
-
-
-@app.delete("/shared/memory/{fact_id}")
-def shared_memory_remove(fact_id: str):
-    return {"ok": memory.local_remove(fact_id)}
-
-
-@app.delete("/shared/memory")
-def shared_memory_clear():
-    memory.local_clear()
-    return {"ok": True}
-
-
-@app.get("/shared/history")
-def shared_history():
-    return load_local_history()
-
-
-@app.post("/shared/history")
-def shared_history_add(body: SharedTurnIn):
-    msgs = [{"role": m["role"], "content": m["content"],
-             **({"at": m["at"]} if isinstance(m.get("at"), str) else {})}
-            for m in body.messages
-            if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
-    if msgs:
-        append_local(msgs)
-    return {"ok": True, "added": len(msgs)}
-
-
-@app.delete("/shared/history")
-def shared_history_clear():
-    reset_local_history()
-    return {"ok": True}
 
 
 @app.post("/call/start")
