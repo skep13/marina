@@ -3078,6 +3078,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePicke
 
 el('btn-quit').addEventListener('click', () => window.marina.quit());
 el('btn-hide').addEventListener('click', () => window.marina.minimize());
+// Record mode (the desktop app only): hides this window and opens the recorder.
+if (window.marina?.recordMode && !RECORD) {
+  el('btn-record').hidden = false;
+  el('btn-record').addEventListener('click', () => window.marina.recordMode(true));
+}
 
 async function chooseModel() {
   const res = await window.marina.pickVRM();

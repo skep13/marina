@@ -53,7 +53,7 @@ const BACKGROUNDS = {
 const html = `
   <div id="rec-preview"><canvas id="rec-canvas"></canvas><div id="rec-badge" class="hidden">● REC</div></div>
   <div id="rec-panel">
-    <h1>Record a clip</h1>
+    <div class="rec-head"><h1>Record mode</h1><button id="rec-exit" title="Back to her desktop window (⌘⇧R)">Exit record mode</button></div>
 
     <label class="rec-label" for="rec-script">Script</label>
     <textarea id="rec-script" spellcheck="true" placeholder="What she says, word for word. *actions* like *waves* play as gestures, and a blank line is a pause."></textarea>
@@ -430,7 +430,7 @@ export function start(h) {
   let cancel = false;
 
   function setBusy(on) {
-    for (const b of [ui.draft, ui.preview, ui.bg, ui.script, ...document.querySelectorAll('#rec-actions button, #rec-review button, #rec-review input, input[name="rec-layout"], input[name="rec-frame"]')]) b.disabled = on;
+    for (const b of [ui.draft, ui.preview, ui.bg, ui.script, $('rec-exit'), ...document.querySelectorAll('#rec-actions button, #rec-review button, #rec-review input, input[name="rec-layout"], input[name="rec-frame"]')]) b.disabled = on;
     ui.go.disabled = on && !running;
   }
 
@@ -543,6 +543,9 @@ export function start(h) {
     }
   }
 
+  $('rec-exit').addEventListener('click', () => {
+    if (window.marina?.recordMode) window.marina.recordMode(false); else window.close();
+  });
   ui.preview.addEventListener('click', () => run(false));
   ui.go.addEventListener('click', () => run(true));
 
