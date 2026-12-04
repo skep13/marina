@@ -109,7 +109,23 @@ def due_today(today=None):
     return [e for e in store.events() if _due(e) == today and not _rough(e)]
 
 
-def note(today=None, their_message=""):
+# How many of her latest replies to look through for having asked already.
+ASKED_LOOK_BACK = 4
+
+
+def _her_recent(history):
+    out = []
+    for m in history or ():
+        if m.get("role") != "assistant":
+            continue
+        c = m.get("content")
+        if isinstance(c, list):
+            c = " ".join(p.get("text", "") for p in c if isinstance(p, dict))
+        out.append(str(c or ""))
+    return out[-ASKED_LOOK_BACK:]
+
+
+def note(today=None, their_message="", history=None):
     """The note for her newest message, or ""."""
     if not enabled():
         return ""
@@ -118,11 +134,19 @@ def note(today=None, their_message=""):
     if not found:
         return ""
     event, days = found
-    if days and their_message and about(event, their_message):
-        # They are telling her how it went. Nothing to ask; it's done.
-        store.remove(event["id"])
-        return ""
     phase = "day" if days == 0 else "after"
+    if their_message and about(event, their_message):
+        # They brought it up themselves: nothing to ask. After the day it's
+        # done with; on the day, she just isn't nudged again today.
+        if days:
+            store.remove(event["id"])
+        else:
+            _count(event, phase, add=CHANCES)
+        return ""
+    if any(about(event, r) and "?" in r for r in _her_recent(history)):
+        # She has asked about it already; asking again is nagging.
+        _count(event, phase, add=CHANCES)
+        return ""
     seen = _count(event, phase, add=1)
     if days and seen >= CHANCES:
         store.remove(event["id"])   # she has had her chances to ask
