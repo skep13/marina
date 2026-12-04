@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject var chat: Chat
+    @ObservedObject private var watch = WatchLink.shared
     @Environment(\.dismiss) private var dismiss
     @State private var url = Settings.bridgeURL
     @State private var token = Settings.token
@@ -47,6 +48,22 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    HStack {
+                        Text(watch.watchName ?? "Moonwake Watch")
+                        Spacer()
+                        Text(watchStatus).foregroundStyle(.secondary)
+                    }
+                    if watch.state == .linked {
+                        Button("Send to the watch now") { watch.push() }
+                    }
+                    Button("Find the watch again", role: .destructive) { watch.forget() }
+                } header: {
+                    Text("Watch")
+                } footer: {
+                    Text("Pair the watch once in iPhone Settings › Bluetooth. Moonwake then sends it Narwhal, Marina and the labs over Bluetooth, also while the app is closed.")
+                }
+
+                Section {
                     Toggle("Notify me when she messages first", isOn: $notify)
                 } footer: {
                     Text("Works while the app is open or recently closed. iPhone stops apps installed with a free Apple ID from getting push notifications.")
@@ -62,6 +79,18 @@ struct SettingsView: View {
                     Button("Cancel") { dismiss() }
                 }
             }
+        }
+    }
+
+    private var watchStatus: String {
+        switch watch.state {
+        case .linked:
+            if let t = watch.lastSent { return "Linked · sent \(t.formatted(date: .omitted, time: .shortened))" }
+            return "Linked"
+        case .connecting: return "Not in range"
+        case .searching: return "Looking…"
+        case .unauthorized: return "Bluetooth not allowed"
+        case .off: return "Bluetooth off"
         }
     }
 

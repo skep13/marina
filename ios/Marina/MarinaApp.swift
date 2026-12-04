@@ -9,6 +9,7 @@ struct MarinaApp: App {
     init() {
         Audio.playback()
         Notifier.ask()
+        WatchLink.shared.start()   // feeds the watch over Bluetooth, also in the background
     }
 
     var body: some Scene {
@@ -38,6 +39,7 @@ struct MarinaApp: App {
             if now == .background { chat.presence(chat.handsFree.on); narwhal.disconnect() }
             if now == .active {
                 UNUserNotificationCenter.current().setBadgeCount(0)
+                WatchLink.shared.push()
                 narwhal.connect()
                 Task { await chat.connect() }
             }
