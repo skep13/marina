@@ -70,3 +70,16 @@ def test_stream_passes_plain_replies_straight_through(every):
     p = style.Pacer(her("*smirks* no"))
     assert p.feed("Hey") == "Hey"
     assert p.feed(" there") == " there"
+
+
+LONG = ("*she goes very still, her breath catching for a second as she stares at the "
+        "screen... the playful teasing completely vanishes, leaving something quieter "
+        "behind. She looks down at her hands before meeting your eyes again* What are we...?")
+
+
+def test_a_long_narrated_opening_counts_as_a_gesture(every):
+    history = her("*smirks* no", "ok")
+    assert style.pace(LONG, history) == "What are we...?"
+    assert streamed(LONG, history) == "What are we...?"
+    assert style.opens_with_action(LONG)
+    assert not style.may_open_with_action(her(LONG, "ok"))

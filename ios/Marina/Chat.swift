@@ -369,10 +369,14 @@ final class Chat: ObservableObject {
 
     /// One sentence: add it to her bubble and give it to the avatar.
     private func take(_ ev: BridgeEvent) async {
-        let text = ev.string("reply") ?? ev.string("speech") ?? ""
+        // Only what she says goes in the bubble. A sentence that is nothing
+        // but an *action* has its action as "reply", with the asterisks gone,
+        // so the bubble couldn't tell it apart from words; it has no speech.
+        let said = ev.string("speech") ?? ""
+        let text = said.isEmpty ? "" : (ev.string("reply") ?? said)
         if !voiceOn && !text.isEmpty {
             await texted(text)
-        } else if let i = messages.lastIndex(where: { $0.role == .marina && $0.live }) {
+        } else if !text.isEmpty, let i = messages.lastIndex(where: { $0.role == .marina && $0.live }) {
             messages[i].text = messages[i].text.isEmpty ? text : messages[i].text + " " + text
         }
         if let err = ev.string("error") { note(err) }
