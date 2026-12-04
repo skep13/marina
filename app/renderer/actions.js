@@ -40,6 +40,10 @@ const BODY_PATTERNS = [
   ['peace',      /\bpeace\s+sign\b|\bv\s+sign\b/],
   ['hair',       /\bhair\b|\bear\b/],
   ['sip',        /\bsips?\b|\bsipping\b|\bdrinks?\b|\bmug\b|\bcup\s+of\b|\btea\b|\bcoffee\b|\bcocoa\b/],
+  // At something beside her rather than at you (a clip she's reviewing):
+  // app.js picks the hand on the side the thing is.
+  ['pointThere', /\bpoint(s|ing)?\s+(up\b|over\b|to\s+the\s+side|(at|to|towards?)\s+(it|this|that|these|those|there|the\s+(screen|video|picture|photo|clip|post|game|page|comments?|thing|text|chat|top|side)))\b/],
+  ['present',    /\bgestur(e|es|ing)\s+(at|to|towards?)\b|\bpresents?\b|\bshow(s|ing)?\s+(it|this|that)\s+off\b/],
   ['point',      /\bpoint(s|ing)?\b/],
   ['reach',      /\breach(es|ing)?\b|\bpokes?\b|\bboops?\b|\btouch(es|ing)?\b|\bpats?\b|\bholds?\s+out\b|\boffers?\b/],
   ['nudge',      /\bnudg|\bbumps?\b|\belbows?\b/],
@@ -101,7 +105,7 @@ const FACE_FROM_BODY = {
   hugKnees: 'smile', hugSelf: 'sad', hug: 'smile', cheer: 'laugh', clap: 'smile', kiss: 'wink',
   thumbsUp: 'smile', peace: 'wink', coverMouth: 'surprised', facepalm: 'sigh', rubEyes: 'yawn',
   wipeTear: 'sad', crossArms: 'pout', startle: 'surprised', wince: 'pout', fidget: 'blush',
-  rubNeck: 'blush', bow: 'smile', salute: 'smile',
+  rubNeck: 'blush', bow: 'smile', salute: 'smile', pointThere: 'stare', present: 'smile',
 };
 
 function firstMatch(patterns, text) {
@@ -175,7 +179,25 @@ function beats(start, period, n, a, b) {
   return keys;
 }
 
+// Pointing or opening a hand up and out to one side, toward something in the
+// frame beside her, with her head and eyes going there too. `side` is the
+// hand: 'R' points to her right (the viewer's left).
+function aside(side, curl, fing, palm) {
+  const turn = side === 'R' ? -1 : 1;   // torso y turns to her left when positive
+  const hand = (lift) => ({ at: 'shoulder', p: [0.36, 0.16 + lift, 0.2], elbow: [1, -0.5, 0.1], palm, fing, curl });
+  const face = (k) => ({ hy: -turn * 0.22 * k, hx: -0.06, gazeX: -turn * 0.5 * k, gazeY: 0.15, happy: 0.25, brow: 0.3 });
+  return { out: 0.7, keys: [
+    [0.45, { torso: { chest: [0, turn * 0.12, 0], spine: [0, turn * 0.06, 0] }, [side]: hand(0), face: face(1) }],
+    [1.7, { torso: { chest: [0, turn * 0.14, 0], spine: [0, turn * 0.07, 0] }, [side]: hand(0.02), face: face(1.05) }],
+  ] };
+}
+
 export const CLIPS = {
+  pointThereR: aside('R', POINT, [1, 0.55, 0.15], FWD),
+  pointThereL: aside('L', POINT, [1, 0.55, 0.15], FWD),
+  presentR: aside('R', RELAX, [1, 0.35, 0.3], [0, 0.4, 1]),
+  presentL: aside('L', RELAX, [1, 0.35, 0.3], [0, 0.4, 1]),
+
   // *leans in closer to the camera*: forward from the hips, chin up to keep
   // looking at you, hands clasped behind her back.
   leanIn: { out: 0.7, keys: [

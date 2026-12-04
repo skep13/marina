@@ -344,6 +344,57 @@ ipcMain.handle('screen-chat:stop', async (_e, chunks) => {
   return true;
 });
 
+// "Record a clip": she reads a script in a portrait frame and the window
+// records it (renderer/record.js).
+let recorder = null;
+function openRecorder() {
+  if (recorder && !recorder.isDestroyed()) { recorder.show(); recorder.focus(); return; }
+  const { workArea } = screen.getPrimaryDisplay();
+  const height = Math.min(860, workArea.height - 40);
+  recorder = new BrowserWindow({
+    width: Math.round((height - 48) * 9 / 16) + 48 + 420,
+    height,
+    minWidth: 760,
+    minHeight: 560,
+    title: 'Record a clip',
+    backgroundColor: '#14161c',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Keep drawing and recording while another window is in front.
+      backgroundThrottling: false,
+    },
+  });
+  // "Window or screen…": macOS's own picker where there is one, else the
+  // main screen.
+  recorder.webContents.session.setDisplayMediaRequestHandler((_req, callback) => {
+    desktopCapturer.getSources({ types: ['screen'] })
+      .then((sources) => callback(sources[0] ? { video: sources[0] } : {}))
+      .catch(() => callback({}));
+  }, { useSystemPicker: true });
+  recorder.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { record: '' } });
+  recorder.on('closed', () => { recorder = null; });
+}
+
+ipcMain.handle('record:save', async (e, buffer, ext) => {
+  const dir = path.join(app.getPath('videos'), 'Marina');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `marina-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext === 'webm' ? 'webm' : 'mp4'}`;
+  const owner = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+    title: 'Save clip',
+    defaultPath: path.join(dir, name),
+    filters: [{ name: 'Video', extensions: [ext === 'webm' ? 'webm' : 'mp4'] }],
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, Buffer.from(buffer));
+  shell.showItemInFolder(filePath);
+  return filePath;
+});
+
 function setStage(on) {
   if (!win) return;
   stage = !!on;
@@ -546,6 +597,7 @@ function buildTray() {
         accelerator: 'Command+Shift+F',
         click: (item) => setStage(item.checked),
       },
+      { label: 'Record a clip…', click: () => openRecorder() },
       {
         label: screenPowerLabel(screenPower),
         submenu: [

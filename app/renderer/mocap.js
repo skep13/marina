@@ -27,6 +27,8 @@ export const ACTION_CLIPS = {
   nod: ['nod', 'nodThoughtful'], headShake: ['headShake', 'annoyed'],
   angry: ['angry'], sad: ['defeated'], lookAway: ['lookAway'], thankful: ['thankful'],
   agree: ['agree'], gesture: ['happyGesture', 'armGesture', 'acknowledge'],
+  // At something beside her (record.js): her right arm, mirrored for her left.
+  pointThere: ['armGesture'], present: ['armGesture'],
 };
 
 const TALKS = ['talk2', 'talk3', 'talk4'];
@@ -151,7 +153,8 @@ export class Mocap {
     return ok[(Math.random() * ok.length) | 0];
   }
 
-  play(name) {
+  // `mirror`: the other hand leads (left for right).
+  play(name, { mirror = false } = {}) {
     if (!this.ready) return false;
     const key = this.pick(ACTION_CLIPS[name] || [name]);
     if (!key) return false;
@@ -159,7 +162,7 @@ export class Mocap {
     const d = this.clips[key].duration;
     const length = REPEAT[key] || Math.min(d, LONG_ACTION[key] || MAX_ACTION);
     const fadeOut = !REPEAT[key] && length < d - 0.3 ? CUT_FADE_OUT : FADE_OUT;
-    this.add({ key, t: 0, age: 0, length, w: 0, target: 1, kind: 'action', fadeOut });
+    this.add({ key, t: 0, age: 0, length, w: 0, target: 1, kind: 'action', fadeOut, mirror });
     return true;
   }
 
@@ -276,6 +279,8 @@ export class Mocap {
         const src = l.mirror ? mirrorName(bone) : bone;
         if (l.talk && !this.mean[l.key]?.[src]) continue;
         if (!this.rot(l.key, src, l.t, q)) continue;
+        // A whole pose mirrored: the other side's turn reflected across her middle.
+        if (l.mirror && !l.talk) { q.y = -q.y; q.z = -q.z; }
         if (l.talk) {
           // The clip's movement away from its average, in the bone's own
           // frame (a twist of her arm stays a twist, not a swing out), added
@@ -300,6 +305,7 @@ export class Mocap {
       const p = [0, 0, 0];
       for (const l of layers) {
         if (l.talk || !this.hipsMove(l.key, l.t, p)) continue;
+        if (l.mirror) p[0] = -p[0];
         hips.position.x += (this.hipsRest.x + p[0] - hips.position.x) * l.w;
         hips.position.y += (this.hipsRest.y + p[1] - hips.position.y) * l.w;
         hips.position.z += (this.hipsRest.z + p[2] - hips.position.z) * l.w;
