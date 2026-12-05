@@ -544,6 +544,87 @@ def stage_listen(after: int = -1, timeout: float = 60.0):
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
+# ---- clips: she reads a script for a recording ---------------------------------
+# The desktop app's "Record a clip" window. /clip/say voices a script word for
+# word, a sentence at a time, without the language model and without touching
+# her conversation; a blank line in the script is a pause. /clip/write has her
+# draft a script on a topic for you to edit first.
+
+class ClipIn(BaseModel):
+    text: str
+
+
+@app.post("/clip/say")
+def clip_say(body: ClipIn):
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", body.text or "") if p.strip()]
+
+    def stream():
+        if not paragraphs:
+            yield _ndjson({"type": "error", "message": "The script is empty."})
+            return
+        segments = []
+        for n, para in enumerate(paragraphs):
+            splitter = SentenceSplitter()
+            pieces = splitter.feed(" ".join(para.split())) + [splitter.flush()]
+            segments += [s for s in pieces if s]
+            if n < len(paragraphs) - 1:
+                segments.append(None)
+        yield _ndjson({"type": "start", "total": sum(s is not None for s in segments)})
+        index = 0
+        for segment in segments:
+            if segment is None:
+                yield _ndjson({"type": "pause", "seconds": 0.6})
+                continue
+            event = _speak_segment(segment, index, True)
+            if event["speech"] or event["cues"]:
+                index += 1
+                yield _ndjson(event)
+        yield _ndjson({"type": "done"})
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+
+# Actions she has a body animation for (app/renderer/record.js ACTIONS).
+CLIP_ACTIONS = [
+    "points at it", "gestures at it", "waves", "claps", "points at you", "gives a peace sign", "gives a thumbs up", "cheers",
+    "bows", "salutes", "blows a kiss", "laughs", "winks", "gasps", "nods", "shrugs", "thinks",
+    "tilts her head", "covers her mouth", "facepalms", "crosses her arms", "hugs herself",
+    "sips her tea", "plays with her hair", "stretches", "rubs her neck", "leans in",
+    "rolls her eyes",
+]
+
+
+class ClipWriteIn(BaseModel):
+    topic: str
+    seconds: int = 30
+
+
+@app.post("/clip/write")
+def clip_write(body: ClipWriteIn):
+    from process.llm_funcs.llm_scr import get_reply, system_message
+    topic = (body.topic or "").strip()
+    if not topic:
+        return {"error": "Give her a topic first."}
+    seconds = max(10, min(180, body.seconds))
+    ask = (
+        f"You're recording a short vertical video (about {seconds} seconds, roughly "
+        f"{int(seconds * 2.4)} words) to post online. Topic: {topic}\n\n"
+        "Write exactly what you'll say, talking straight to the camera in your own voice. "
+        "Open with a line that makes people stop scrolling. Short spoken sentences. "
+        "Act it out: put an action in *stars* every sentence or two, where you'd do it, "
+        f"chosen from these (they play as animations): {', '.join('*%s*' % a for a in CLIP_ACTIONS)}. "
+        "Leave a blank line where you'd pause. No hashtags, emojis, headings or notes: only "
+        "the words you say and the actions."
+    )
+    try:
+        completion = get_reply([system_message(), {"role": "user", "content": ask}])
+        script = (completion.choices[0].message.content or "").strip()
+    except Exception as e:
+        return {"error": llm_error_message(e)}
+    script = re.sub(r"<think>.*?</think>", "", script, flags=re.S).strip()
+    return {"script": script}
+
+
 class ConfirmIn(BaseModel):
     id: str
     ok: bool

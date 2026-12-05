@@ -344,6 +344,93 @@ ipcMain.handle('screen-chat:stop', async (_e, chunks) => {
   return true;
 });
 
+// Record mode: she reads a script in a portrait frame and the recorder
+// window records it (renderer/record.js). While it's on, her desktop window
+// is hidden and she keeps quiet there (no unprompted chatter, no listening
+// for her name), so nothing talks over a take; switching out puts all of
+// that back as it was.
+let recorder = null;
+let beforeRecord = null;   // { openers, wake, visible } to restore
+const recordMode = () => !!recorder && !recorder.isDestroyed();
+
+function setRecordMode(on) {
+  if (on) {
+    if (recordMode()) { recorder.show(); recorder.focus(); return; }
+    if (stage) setStage(false);
+    beforeRecord = { openers: openersOn, wake: wakeOn, visible: !!win?.isVisible() };
+    win?.webContents.send('set-openers', false);
+    win?.webContents.send('set-wake', false);
+    win?.hide();
+    openRecorder();
+  } else if (recordMode()) {
+    recorder.close();   // 'closed' restores the rest
+  }
+  refreshTray?.();
+}
+
+function leftRecordMode() {
+  const was = beforeRecord;
+  beforeRecord = null;
+  if (!was || !win || win.isDestroyed()) return;
+  openersOn = was.openers;
+  wakeOn = was.wake;
+  win.webContents.send('set-openers', was.openers);
+  win.webContents.send('set-wake', was.wake);
+  if (was.visible) win.show();
+  refreshTray?.();
+}
+
+ipcMain.on('record-mode', (_e, on) => setRecordMode(on === undefined ? !recordMode() : !!on));
+
+function openRecorder() {
+  if (recorder && !recorder.isDestroyed()) { recorder.show(); recorder.focus(); return; }
+  const { workArea } = screen.getPrimaryDisplay();
+  const height = Math.min(860, workArea.height - 40);
+  recorder = new BrowserWindow({
+    width: Math.round((height - 48) * 9 / 16) + 48 + 420,
+    height,
+    minWidth: 760,
+    minHeight: 560,
+    title: 'Record mode',
+    backgroundColor: '#14161c',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Keep drawing and recording while another window is in front.
+      backgroundThrottling: false,
+    },
+  });
+  // "Window or screen…": macOS's own picker where there is one, else the
+  // main screen.
+  recorder.webContents.session.setDisplayMediaRequestHandler((_req, callback) => {
+    desktopCapturer.getSources({ types: ['screen'] })
+      .then((sources) => callback(sources[0] ? { video: sources[0] } : {}))
+      .catch(() => callback({}));
+  }, { useSystemPicker: true });
+  recorder.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { record: '' } });
+  recorder.on('page-title-updated', (e) => e.preventDefault());   // stays "Record mode"
+  recorder.on('closed', () => { recorder = null; leftRecordMode(); });
+}
+
+ipcMain.handle('record:save', async (e, buffer, ext) => {
+  const dir = path.join(app.getPath('videos'), 'Marina');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const name = `marina-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.${ext === 'webm' ? 'webm' : 'mp4'}`;
+  const owner = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+    title: 'Save clip',
+    defaultPath: path.join(dir, name),
+    filters: [{ name: 'Video', extensions: [ext === 'webm' ? 'webm' : 'mp4'] }],
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, Buffer.from(buffer));
+  shell.showItemInFolder(filePath);
+  return filePath;
+});
+
 function setStage(on) {
   if (!win) return;
   stage = !!on;
@@ -547,6 +634,13 @@ function buildTray() {
         click: (item) => setStage(item.checked),
       },
       {
+        label: 'Record mode',
+        type: 'checkbox',
+        checked: recordMode(),
+        accelerator: 'Command+Shift+R',
+        click: (item) => setRecordMode(item.checked),
+      },
+      {
         label: screenPowerLabel(screenPower),
         submenu: [
           { label: 'Type to her screen…', click: () => openScreenChat() },
@@ -609,6 +703,7 @@ app.whenReady().then(() => {
     win?.webContents.send('interrupt');
   });
   globalShortcut.register('CommandOrControl+Shift+F', () => setStage(!stage));
+  globalShortcut.register('CommandOrControl+Shift+R', () => setRecordMode(!recordMode()));
   globalShortcut.register('CommandOrControl+Shift+C', () => {
     win?.show();
     win?.webContents.send('toggle-call');

@@ -9,6 +9,15 @@ const WEB = !!window.marina?.web;
 // Drawn inside the iPhone app, which does the talking to the bridge itself.
 const EMBEDDED = !!window.marina?.embedded;
 const BRIDGE = WEB ? '' : 'http://127.0.0.1:8765';
+// The "Record a clip" window (record.js): a 1080x1920 portrait frame that
+// record.js composites, captions and records; none of the chat runs here.
+const RECORD = !WEB && new URLSearchParams(location.search).has('record');
+let CLIP_W = 1080, CLIP_H = 1920;
+// Reviewing (record.js): a square frame of her with room to point, drawn
+// small in a corner of the clip. null is the normal close-up.
+let recordWidth = null;
+if (RECORD) document.documentElement.classList.add('record');
+let recordFrame = null;   // record.js draws each finished frame into the clip
 
 const el = (id) => document.getElementById(id);
 const canvas     = el('stage');
@@ -48,8 +57,9 @@ scene.add(camera);
 let vrm = null;
 
 function resize() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const w = RECORD ? CLIP_W : window.innerWidth;
+  const h = RECORD ? CLIP_H : window.innerHeight;
+  if (RECORD) renderer.setPixelRatio(1);
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
@@ -126,7 +136,7 @@ function frameUpperBody(v) {
   // pull back until at least MIN_WIDTH metres fit across, and lower the aim
   // so her head stays near the top rather than floating in the middle.
   // The phone shows her down to the hips, so her hands are in view.
-  const MIN_WIDTH = EMBEDDED ? 0.62 : 0.5;
+  const MIN_WIDTH = recordWidth || (EMBEDDED ? 0.62 : 0.5);
   const VIEW_HEIGHT = Math.max(EMBEDDED ? 0.86 : 0.67, MIN_WIDTH / camera.aspect);
   const DROP = EMBEDDED ? VIEW_HEIGHT / 2 - 0.25 : 0.06 + (VIEW_HEIGHT - 0.67) * 0.3;
   const fovRad = (camera.fov * Math.PI) / 180;
@@ -519,6 +529,7 @@ let mouthOpen = 0;
 // (headphones in or out) can play silence from then on, so a fresh one is
 // made before her next sentence, never in the middle of one.
 let audioStale = false;
+let recordTap = null;   // her voice as a MediaStream, for record.js
 navigator.mediaDevices?.addEventListener?.('devicechange', () => {
   if (ROUTE) refreshRoute(); else audioStale = true;
 });
@@ -592,7 +603,8 @@ if (ROUTE) {
 }
 
 function ensureAudio() {
-  if (audioCtx && audioStale && utterance.epoch < 0) {
+  // A recording holds on to its context: a new one would cut the tap.
+  if (audioCtx && audioStale && utterance.epoch < 0 && !RECORD) {
     audioStale = false;
     audioCtx.close().catch(() => {});
     audioCtx = null;
@@ -612,6 +624,10 @@ function ensureAudio() {
     freqData = new Uint8Array(analyser.frequencyBinCount);
     timeData = new Uint8Array(analyser.fftSize);
     analyser.connect(audioCtx.destination);
+    if (RECORD) {
+      recordTap = audioCtx.createMediaStreamDestination();
+      analyser.connect(recordTap);
+    }
     if (ROUTE && route.out && audioCtx.setSinkId) audioCtx.setSinkId(route.out).catch(() => {});
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
@@ -1037,14 +1053,15 @@ const body = new BodyActions(THREE);
 const mocap = new Mocap(THREE);
 // How she stands between actions, and her arms kept out of her body.
 const stance = new Stance(THREE);
-// More hand movement while she talks on the phone, where she's framed closer.
-if (EMBEDDED) mocap.talkWeight = 0.45;
-// Only with her whole body on screen (the Linux app, ?full): there her legs
-// and stance show. Framed from the waist up (the Mac, the phone) she keeps
-// the original idle: breathing, arms at rest, small head gestures.
-// The phone stands her up too: without it her arms sit spread in the old
-// rest pose and never move.
-const STANDING = FULL_BODY || EMBEDDED;
+// Her full body language: standing with her weight shifting and her arms
+// hanging (stance.js), quiet mocap idle clips now and then, and more hand
+// movement while she talks. Everywhere but a plain browser page (lab3's
+// monitor kiosk shares a small GPU with the models). Without it her arms sit
+// spread in the old rest pose and never move. The record window gets a
+// little more again, since there the whole point is watching her.
+const LIVELY = EMBEDDED || !WEB;
+if (LIVELY) mocap.talkWeight = RECORD ? 0.55 : 0.45;
+const STANDING = FULL_BODY || LIVELY;
 stance.enabled = STANDING;
 const collide = new Collide(THREE);
 stance.clear = (p, margin) => (collide.ready ? collide.push(p, margin) : null);
@@ -1052,7 +1069,15 @@ const bodyActive = () => (mocap.ready ? mocap.active : body.active);
 
 // Body clips the procedural set doesn't have, played as the nearest it does.
 const PROCEDURAL_STANDIN = { dance: 'cheer' };
+// Which hand points at something beside her: 'R' (her right, the viewer's
+// left) unless the record window has put her on the left of the frame.
+let pointSide = 'R';
+const SIDED = new Set(['pointThere', 'present']);
 function playBody(name) {
+  if (SIDED.has(name)) {
+    if (mocap.ready && mocap.has(name)) return mocap.play(name, { mirror: pointSide === 'L' });
+    return body.play(name + pointSide);
+  }
   if (mocap.ready && mocap.has(name)) return mocap.play(name);
   if (name === 'wave') { activeCues.push({ run: CUES.wave.run, elapsed: 0, dur: CUES.wave.dur }); return true; }
   return body.play(name) || body.play(PROCEDURAL_STANDIN[name]);
@@ -1145,6 +1170,9 @@ const presenting = () => document.documentElement.classList.contains('presenting
 // turns and poses, which look like a performance rather than waiting.
 const IDLE_CLIPS = ['idle_breathing', 'idle_standing', 'idle_weight', 'neckStretch',
   'nodThoughtful', 'lookDown'];
+// On camera, a little more personality: a happy sway. (Not idle_look: it
+// turns her face right away from the camera.)
+if (RECORD) IDLE_CLIPS.push('idle_happy', 'idle_happy');
 let idleClipBag = [];
 function drawIdleClip() {
   if (!idleClipBag.length) idleClipBag = IDLE_CLIPS.filter((k) => mocap.clips?.[k]).sort(() => Math.random() - 0.5);
@@ -1183,7 +1211,8 @@ function updateIdleGestures(dt) {
 
   gestureTimer -= dt;
   if (gestureTimer > 0) return;
-  gestureTimer = 7 + Math.random() * 11;
+  // On camera she never goes long without doing something.
+  gestureTimer = RECORD ? 3 + Math.random() * 4 : 7 + Math.random() * 11;
 
   // Left alone a while, she moves her whole body now and then: shifts her
   // weight, fixes her hair, and once in a long while has a stretch.
@@ -1203,7 +1232,7 @@ function updateIdleGestures(dt) {
 
   // On the phone, left alone she does what a person waiting does: breathes,
   // settles her weight, eases her neck, glances down.
-  if (EMBEDDED && mocap.ready && !presenting() && Math.random() < 0.6) {
+  if (LIVELY && mocap.ready && !presenting() && Math.random() < (RECORD ? 0.7 : 0.6)) {
     const key = drawIdleClip();
     if (key && mocap.idle(key)) return;
   }
@@ -1301,9 +1330,11 @@ function updateGaze(dt, t) {
       // Left to herself she looks around the room now and then: a proper
       // glance off to the side, her head following her eyes, then back.
       gazeAway = true;
-      const side = Math.random() < 0.5 ? -1 : 1;
+      // Reviewing, her eyes go up to the thing she's reviewing.
+      const reviewing = RECORD && recordWidth && Math.random() < 0.75;
+      const side = reviewing ? (pointSide === 'R' ? -1 : 1) : Math.random() < 0.5 ? -1 : 1;
       gazeTarget.x = side * (0.35 + Math.random() * 0.45);
-      gazeTarget.y = -0.12 + Math.random() * 0.32;
+      gazeTarget.y = reviewing ? -0.3 - Math.random() * 0.25 : -0.12 + Math.random() * 0.32;
       gazeTimer = 1.8 + Math.random() * 2.6;
       // Her weight goes onto the leg on that side (+x is her left).
       stance.look(side, Math.min(1, Math.abs(gazeTarget.x) / 0.6));
@@ -1633,6 +1664,7 @@ const timer = new THREE.Timer();
 // most of the day, and nothing is drawn at all while the window is hidden.
 let lastFrame = 0;
 function frameGap() {
+  if (RECORD) return 1000 / 60;   // smooth video, and drawn even while hidden
   if (document.hidden) return Infinity;
   let lively = true;
   try {
@@ -1674,6 +1706,7 @@ function tick(now) {
   }
 
   renderer.render(scene, camera);
+  if (RECORD) { recordFrame?.(); return; }
   updateClickThrough();
 }
 
@@ -2836,6 +2869,7 @@ if (new URLSearchParams(location.search).has('debug')) {
     },
     collide: (on) => { if (on != null) collide.enabled = !!on; return { enabled: collide.enabled, slices: collide.slices.length, hits: collide.hits }; },
     play: (name) => playBody(name),
+    pointSide: (side) => { pointSide = side; },
     stance: (name) => { body.holdStance = name; },
     stances: () => Object.keys(STANCES),
     clips: () => Object.keys(CLIPS),
@@ -2853,6 +2887,7 @@ if (new URLSearchParams(location.search).has('debug')) {
 
 // Space starts and stops listening, like the mic button, unless you're typing.
 document.addEventListener('keydown', (e) => {
+  if (RECORD) return;
   if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
@@ -3043,6 +3078,11 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePicke
 
 el('btn-quit').addEventListener('click', () => window.marina.quit());
 el('btn-hide').addEventListener('click', () => window.marina.minimize());
+// Record mode (the desktop app only): hides this window and opens the recorder.
+if (window.marina?.recordMode && !RECORD) {
+  el('btn-record').hidden = false;
+  el('btn-record').addEventListener('click', () => window.marina.recordMode(true));
+}
 
 async function chooseModel() {
   const res = await window.marina.pickVRM();
@@ -3210,6 +3250,39 @@ if (EMBEDDED) {
       if (audioCtx) holdMood(ev.mood, audioCtx.currentTime, dur);
     },
   };
+} else if (RECORD) {
+  bargeEnabled = false;
+  import('./record.js').then((m) => m.start({
+    BRIDGE,
+    canvas,
+    width: CLIP_W,
+    height: CLIP_H,
+    fullBody: FULL_BODY,
+    ensureAudio,
+    audioTap: () => { ensureAudio(); return recordTap; },
+    now: () => (audioCtx ? audioCtx.currentTime : 0),
+    readEvents,
+    // One sentence of hers, queued straight after the last: voice, lip
+    // sync, *actions* and face. Returns when it plays, on the audio clock.
+    async enqueue(ev) {
+      const { start, duration } = await enqueueChunk(ev.audio, ev.cues);
+      holdMood(ev.mood, start, duration);
+      return { start, duration };
+    },
+    pause(seconds) {
+      if (utterance.epoch >= 0) utterance.nextStart = Math.max(utterance.nextStart, audioCtx.currentTime) + seconds;
+    },
+    untilSpoken,
+    finish: () => { endUtterance(); },
+    stop: () => stopSpeaking(),
+    onFrame: (fn) => { recordFrame = fn; },
+    setPointSide: (side) => { pointSide = side === 'L' ? 'L' : 'R'; },
+    // { width, height } of her own frame, and how many metres across it shows.
+    layout({ width, height, across = null }) {
+      CLIP_W = width; CLIP_H = height; recordWidth = across;
+      resize();
+    },
+  }));
 } else {
   pollForBridge();
   if (window.marina?.stage) startStagePoll();

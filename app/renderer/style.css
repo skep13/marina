@@ -355,7 +355,9 @@ html.stage, .stage body {
 .stage #drag-strip,
 .stage #btn-hide,
 .stage #btn-quit,
-.stage #btn-model { display: none !important; }
+.stage #btn-model,
+.stage #btn-record { display: none !important; }
+#btn-record[hidden] { display: none; }
 .stage #chrome, .stage #bar, .stage #status { opacity: 1; }
 .stage #bubble {
   top: auto;
