@@ -39,5 +39,14 @@ xcodebuild -exportArchive -archivePath build/ota/Marina.xcarchive \
 
 ipa=build/ota/out/Marina.ipa
 [[ -f "$ipa" ]] || { echo "No IPA came out of the export." >&2; exit 1; }
-xcrun devicectl device install app --device "$DEVICE" "$ipa" | grep -E "installationURL|rror" || true
-echo "Installed. The signature lasts 7 days."
+# Over Wi-Fi the connection sometimes drops mid-install; try again before giving up.
+for try in 1 2 3; do
+  if out=$(xcrun devicectl device install app --device "$DEVICE" "$ipa" 2>&1) \
+      && grep -q installationURL <<<"$out"; then
+    echo "Installed. The signature lasts 7 days."; exit 0
+  fi
+  echo "Install attempt $try failed: $(grep -m1 -E 'rror|reset' <<<"$out")" >&2
+  sleep 3
+done
+echo "Couldn't install on the iPhone. Is it unlocked and on the same Wi-Fi (or plugged in)?" >&2
+exit 1

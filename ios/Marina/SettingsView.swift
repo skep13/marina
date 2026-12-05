@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var token = Settings.token
     @State private var notify = Settings.notifyOn
     @State private var noName = Settings.noNameNeeded
+    @State private var bargeIn = Settings.bargeIn
     @State private var result: String?
     @State private var testing = false
 
@@ -45,6 +46,12 @@ struct SettingsView: View {
                     Toggle("Hands-free: no need to say her name", isOn: $noName)
                 } footer: {
                     Text("On: she answers everything the mic hears. Off: only what starts or ends with \"Marina\".")
+                }
+
+                Section {
+                    Toggle("Talk over her to interrupt", isOn: $bargeIn)
+                } footer: {
+                    Text("Hands-free: start talking while she speaks and she stops to listen. Only with headphones or AirPods; on the phone's speaker she'd hear herself.")
                 }
 
                 Section {
@@ -99,6 +106,7 @@ struct SettingsView: View {
         Settings.token = token
         Settings.notifyOn = notify
         Settings.noNameNeeded = noName
+        Settings.bargeIn = bargeIn
         chat.reconfigure()
     }
 

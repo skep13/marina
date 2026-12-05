@@ -52,3 +52,25 @@ def test_events_stay_out_of_the_facts_she_is_shown(memory):
     memory.add("The user has a cat named Mochi")
     block = memory.as_prompt_block()
     assert "Mochi" in block and "driving test" not in block
+
+
+def test_not_again_once_she_has_asked(memory, monkeypatch):
+    monkeypatch.setattr(followup.state, "get", lambda k, d=None: _seen.get(k, d))
+    monkeypatch.setattr(followup.state, "put", lambda k, v: _seen.__setitem__(k, v))
+    _seen.clear()
+    memory.add("The user has a physio appointment", source=store.EVENT, due="2026-10-13")
+    asked = [{"role": "assistant", "content": "oh no, is the physio appointment going ok?"}]
+    assert followup.note(date(2026, 10, 13), history=asked) == ""
+    assert followup.note(date(2026, 10, 13)) == ""   # and not later that day either
+
+
+def test_not_when_they_bring_it_up_on_the_day(memory, monkeypatch):
+    monkeypatch.setattr(followup.state, "get", lambda k, d=None: _seen.get(k, d))
+    monkeypatch.setattr(followup.state, "put", lambda k, v: _seen.__setitem__(k, v))
+    _seen.clear()
+    memory.add("The user has a physio appointment", source=store.EVENT, due="2026-10-13")
+    assert followup.note(date(2026, 10, 13), their_message="off to my physio appointment now") == ""
+    assert followup.note(date(2026, 10, 13)) == ""
+
+
+_seen = {}

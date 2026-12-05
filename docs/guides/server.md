@@ -25,6 +25,24 @@ The 780M only gets the RAM the kernel lets it map. Raise that with
 - Set `MARINA_ROOT` to the code and `MARINA_DATA` to a writable folder for
   her config and memory.
 
+### Updating it
+
+[`scripts/deploy-lab3.sh`](../../scripts/deploy-lab3.sh) puts the committed
+`server/` and `config/` into a Proxmox container's `/opt/marina` (ct110 on
+lab3 by default; set `CTID` and `LAB3_HOST` for another) and restarts it:
+
+```bash
+scripts/deploy-lab3.sh --dry-run   # which files would change
+scripts/deploy-lab3.sh             # deploy HEAD
+scripts/deploy-lab3.sh --rollback  # put the previous release back
+```
+
+It checks the code compiles before touching anything, keeps the last five
+releases in `/opt/marina/releases/`, and puts the old one back by itself if
+the bridge doesn't answer `/health` within two minutes. `/health` reports the
+deployed commit as `version`. Her config, memory and history in
+`MARINA_DATA` are never touched.
+
 ## The AI box
 
 [`appliance/`](../../appliance/) turns a mini PC into a portable AI box. Plug

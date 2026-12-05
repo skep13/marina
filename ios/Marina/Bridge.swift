@@ -30,6 +30,43 @@ struct NarwhalError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// One thing she remembers (the bridge's memory.json entry).
+struct Fact: Decodable, Identifiable, Equatable {
+    let id: String
+    let text: String
+    let source: String?
+    let due: String?
+    let created: String?
+    let updated: String?
+
+    /// Which list it goes in on the memory screen.
+    var kind: Kind {
+        switch source {
+        case "event": return .comingUp
+        case "self": return .herself
+        case "joke": return .jokes
+        case "episode": return .talks
+        default: return .you
+        }
+    }
+
+    /// Picked up by her from a chat, and the first to go when she runs out of room.
+    var loose: Bool { source == "auto" }
+
+    enum Kind: Int, CaseIterable {
+        case you, comingUp, jokes, herself, talks
+        var title: String {
+            switch self {
+            case .you: return "About you"
+            case .comingUp: return "Coming up"
+            case .jokes: return "Running jokes"
+            case .herself: return "About herself"
+            case .talks: return "Past conversations"
+            }
+        }
+    }
+}
+
 struct HistoryMessage: Decodable {
     let role: String
     let content: String
@@ -119,6 +156,28 @@ final class Bridge {
         let o = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         return o["clips"] as? [String] ?? []
     }
+
+    // MARK: her memory
+
+    /// Everything she remembers, newest first.
+    func memories() async throws -> [Fact] {
+        var req = try request("memory")
+        req.timeoutInterval = 15
+        let (data, response) = try await session.data(for: req)
+        try check(response)
+        struct List: Decodable { let facts: [Fact] }
+        return try JSONDecoder().decode(List.self, from: data).facts
+    }
+
+    func forgetMemory(_ id: String) async throws {
+        let (_, response) = try await session.data(for: try request("memory/\(id)", method: "DELETE"))
+        try check(response)
+    }
+
+    /// Something she picked up herself becomes something you told her: kept for good.
+    func keepMemory(_ id: String) async throws { try await post("memory/\(id)/pin") }
+
+    func addMemory(_ text: String) async throws { try await post("memory", json: ["text": text]) }
 
     func post(_ path: String, json: [String: Any] = [:]) async throws {
         var req = try request(path, method: "POST")

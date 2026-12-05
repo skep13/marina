@@ -68,12 +68,17 @@ def test_only_the_most_important_notes_ride_along(monkeypatch):
     monkeypatch.setattr(llm_scr.fresh, "steer", said("steer"))
     monkeypatch.setattr(llm_scr.fresh, "note", said("fresh"))
     monkeypatch.setattr(llm_scr.persona, "as_prompt_block", said("life"))
+    monkeypatch.setattr(llm_scr.rhythm, "note", lambda *a, **k: "")   # not the clock's
     from process import brief
     monkeypatch.setattr(brief, "note", lambda: "")
+    # How she has been replying goes first.
+    assert llm_scr.turn_notes([], "hello there") == "<steer><ask>"
+    monkeypatch.setattr(llm_scr.fresh, "steer", lambda *a: "")
     assert llm_scr.turn_notes([], "hello there") == "<ask><lore>"
     monkeypatch.setattr(llm_scr.followup, "note", lambda **k: "")
     monkeypatch.setattr(llm_scr.lore, "note", lambda h, t: "")
     assert llm_scr.turn_notes([], "hello there") == "<gap><recall>"
+    monkeypatch.setattr(llm_scr.fresh, "steer", said("steer"))
     # When they are low, the lively ones go and the gentle one comes last.
     monkeypatch.setattr(llm_scr.care, "note", lambda h, t: "<gentle>")
     assert llm_scr.turn_notes([], "hello there") == "<fresh><gentle>"
@@ -197,3 +202,15 @@ def test_a_text_on_the_day_and_only_once(memory, monkeypatch):
     assert telegram._event_today(datetime(2026, 10, 13, 9, 0))["text"].endswith("driving test")
     assert telegram._event_today(datetime(2026, 10, 13, 9, 5)) is None
     assert telegram._event_today(datetime(2026, 10, 14, 9, 0)) is None
+
+
+def test_no_follow_up_question_when_told_not_to_ask(monkeypatch):
+    monkeypatch.setattr(llm_scr, "_recall", lambda: True)
+    monkeypatch.setattr(llm_scr.config, "setting", lambda s, k, d=None: d)
+    monkeypatch.setattr(llm_scr.care, "note", lambda h, t: "")
+    monkeypatch.setattr(llm_scr.fresh, "steer", lambda *a: "<don't ask anything>")
+    monkeypatch.setattr(llm_scr.followup, "note", lambda **k: "<ask>")
+    monkeypatch.setattr(llm_scr.lore, "note", lambda h, t: "<lore>")
+    from process import brief
+    monkeypatch.setattr(brief, "note", lambda: "")
+    assert llm_scr.turn_notes([], "hello there") == "<don't ask anything><lore>"

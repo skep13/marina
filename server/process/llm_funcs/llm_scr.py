@@ -578,16 +578,18 @@ def turn_notes(history, user_input=None):
         # What she did on the machine lately, so she doesn't repeat a failure.
         from process.tools import workspace
         offer(workspace.recent_note)
-    if personal:
-        offer(lambda: followup.note(their_message=text))
+    # How she has been replying (too long, too many questions) goes ahead
+    # of the rest: it is the one note the prompt alone can't do the job of.
+    steer = fresh.steer(history, text) if personal and not working else ""
+    offer(lambda: steer)
+    if personal and not fresh.says_no_questions(steer):
+        offer(lambda: followup.note(their_message=text, history=history))
     offer(lambda: lore.note(history, text))
     offer(lambda: her_room.home_note(text))
     if personal:
         offer(lambda: gap.note(history))
         offer(lambda: rhythm.note(text))
         offer(lambda: recall.note(text))
-        if not working and user_input is not None:
-            offer(lambda: fresh.steer(history, text))
         offer(lambda: feeling)
     offer(lambda: fresh.note(history, text))
     if personal and not working:

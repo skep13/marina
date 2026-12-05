@@ -17,10 +17,13 @@ struct Message: Identifiable, Equatable {
 /// How the bridge notes a photo in what you said.
 let photoNote = "(sent you a photo)"
 
-/// Text with the bridge's photo note taken off, and whether it had one.
+/// Text with the bridge's photo note taken off, and whether it had one. The
+/// saved note can carry her description of the photo, "(sent you a photo: a
+/// grey cat) look", which is for her memory, not your bubble.
 func withoutPhotoNote(_ text: String) -> (String, Bool) {
-    guard text.hasPrefix(photoNote) else { return (text, false) }
-    return (String(text.dropFirst(photoNote.count)).trimmingCharacters(in: .whitespaces), true)
+    let open = String(photoNote.dropLast())   // "(sent you a photo"
+    guard text.hasPrefix(open), let close = text.firstIndex(of: ")") else { return (text, false) }
+    return (String(text[text.index(after: close)...]).trimmingCharacters(in: .whitespaces), true)
 }
 
 /// One thing she did while working: a command, a file, a look at the screen.
@@ -53,6 +56,9 @@ final class Chat: ObservableObject {
     @Published var ask: Ask?
     @Published var preset = "default"
     @Published var presets: [Personality] = []
+    /// She doesn't speak up on her own (timers and reminders still come).
+    /// The bridge forgets it when it restarts, so it's read back on connect.
+    @Published var quiet = false
     struct Personality: Identifiable { let name: String; let label: String; var id: String { name } }
     @Published var voiceOn = Settings.voiceOn { didSet { Settings.voiceOn = voiceOn } }
 
@@ -73,6 +79,7 @@ final class Chat: ObservableObject {
         self.avatar = avatar
         bridge = Bridge(baseURL: URL(string: Settings.bridgeURL), token: Settings.token)
         handsFree.onPhrase = { [weak self] wav, follow in self?.hear(wav, follow: follow) }
+        handsFree.onBarge = { [weak self] in self?.bargedIn() ?? false }
     }
 
     // MARK: hands-free
@@ -169,6 +176,23 @@ final class Chat: ObservableObject {
         backchannelClips = (try? await bridge.backchannel()) ?? []
     }
 
+    /// For screens that talk to the bridge themselves, like her memory.
+    var api: Bridge { bridge }
+
+    func setQuiet(_ on: Bool) {
+        quiet = on
+        Task {
+            do {
+                try await bridge.post("idle/mute", json: ["muted": on])
+                note(on ? "Quiet: she won't start conversations until you turn this off."
+                        : "She can start conversations again.")
+            } catch {
+                quiet = !on
+                note("Couldn't change that: \(Self.describe(error))")
+            }
+        }
+    }
+
     func setPreset(_ name: String) {
         Task {
             try? await bridge.post("preset", json: ["name": name])
@@ -181,6 +205,7 @@ final class Chat: ObservableObject {
             let h = try await bridge.health()
             let model = h["model"] as? String ?? "ready"
             workspace = h["workspace"] as? String
+            quiet = (h["idle"] as? [String: Any])?["muted"] as? Bool ?? false
             link = .ok(model)
             if foreground || handsFree.on { presence(true) }
             if messages.isEmpty { await loadHistory() }
@@ -344,10 +369,14 @@ final class Chat: ObservableObject {
 
     /// One sentence: add it to her bubble and give it to the avatar.
     private func take(_ ev: BridgeEvent) async {
-        let text = ev.string("reply") ?? ev.string("speech") ?? ""
+        // Only what she says goes in the bubble. A sentence that is nothing
+        // but an *action* has its action as "reply", with the asterisks gone,
+        // so the bubble couldn't tell it apart from words; it has no speech.
+        let said = ev.string("speech") ?? ""
+        let text = said.isEmpty ? "" : (ev.string("reply") ?? said)
         if !voiceOn && !text.isEmpty {
             await texted(text)
-        } else if let i = messages.lastIndex(where: { $0.role == .marina && $0.live }) {
+        } else if !text.isEmpty, let i = messages.lastIndex(where: { $0.role == .marina && $0.live }) {
             messages[i].text = messages[i].text.isEmpty ? text : messages[i].text + " " + text
         }
         if let err = ev.string("error") { note(err) }
@@ -458,6 +487,17 @@ final class Chat: ObservableObject {
             await avatar.stop()
             try? await bridge.post("interrupt", json: ["chunks": said, "stop_work": stopWork])
         }
+    }
+
+    /// Hands-free heard you start talking over her: she stops mid-sentence
+    /// (only what she got out is kept), and listens. Work she's doing on a
+    /// computer carries on; that needs Stop.
+    private func bargedIn() -> Bool {
+        guard busy, !working else { return false }
+        interruptIfSpeaking()
+        busy = false
+        activity = nil
+        return true
     }
 
     func stop() {

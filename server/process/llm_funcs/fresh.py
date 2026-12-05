@@ -151,40 +151,74 @@ def note(history, their_message=""):
 
 
 # How many of her replies in a row may only react before she is asked to
-# carry the conversation, and how many may end on a question before she is
+# carry the conversation, and how many may ask something before she is
 # asked not to.
 ONLY_REACTING = 3
 ALL_QUESTIONS = 2
+# Her prompt asks for a sentence or two, like a text. Past this many
+# characters of actual words (actions don't count), a reply is long, and
+# when her last few all are, she is copying them rather than the prompt.
+LONG_CHARS = 260
+LONG_RUN = 2
 
 _ACTION = re.compile(r"\*[^*\n]*\*")
 
 
+def _said(reply):
+    """Her words, without *actions*."""
+    return _ACTION.sub(" ", reply)
+
+
+def questions(reply):
+    """How many questions she asked ("?!" and "??" count once)."""
+    return len(re.findall(r"\?+[!?]*", _said(reply)))
+
+
 def _asks(reply):
-    """Whether a reply ends by asking them something."""
-    return _ACTION.sub("", reply).rstrip().rstrip("\"')").endswith("?")
+    """Whether a reply asks them anything, anywhere in it."""
+    return questions(reply) > 0
+
+
+def is_long(reply):
+    return len(" ".join(_said(reply).split())) > LONG_CHARS
 
 
 def steer(history, their_message=""):
     """A note on which way to take this reply, or "".
 
-    Told not to end every reply with a question, she stopped asking
-    anything, and the conversation became them talking and her reacting.
-    A rule in the prompt can't count, so this does: after a run of replies
-    that only react she is asked to move things along, and after a run that
-    all end on a question she is asked to just say her thing."""
+    The prompt asks for short replies and not too many questions, but a
+    rule in the prompt can't count, and with her own last replies in front
+    of her she copies those instead. So this counts: after a run of long
+    replies she is asked for a short one, after a run that each asked
+    something (anywhere, not only at the end) she is asked to just say her
+    thing, and after a run that only reacts she is asked to move things on."""
     replies = _recent(history)
     if len(replies) < ALL_QUESTIONS:
         return ""
+    parts = []
+    if all(is_long(r) for r in replies[-LONG_RUN:]):
+        parts.append("your last replies were long paragraphs. Keep this one short: one "
+                     "or two sentences, like a text, even if there's more you could say")
     asked = [_asks(r) for r in replies]
-    if all(asked[-ALL_QUESTIONS:]):
-        return ("\n\n(Note to you, not from them: your last few replies all ended "
-                "on a question. This time say your piece and stop, no question.)")
-    if isinstance(their_message, str) and their_message.rstrip().endswith("?"):
-        return ""   # they asked something; answering it is moving things along
-    if len(replies) >= ONLY_REACTING and not any(asked[-ONLY_REACTING:]):
+    many = questions(replies[-1]) >= 2
+    if all(asked[-ALL_QUESTIONS:]) or many:
+        parts.append("you've been asking a lot of questions. This time don't ask "
+                     "anything: say your piece and stop")
+    elif (not (isinstance(their_message, str) and their_message.rstrip().endswith("?"))
+          and len(replies) >= ONLY_REACTING and not any(asked[-ONLY_REACTING:])
+          and not parts):
+        # They asked nothing and she has only been reacting: they are doing
+        # all the work. (When they asked, answering is moving things along.)
         return ("\n\n(Note to you, not from them: you've only been reacting for a "
                 "few replies, so they are doing all the work. This time react "
                 "briefly, then carry it forward yourself: ask one specific thing "
                 "about what they just said, or bring up something of your own or "
                 "something you remember about them. One of those, not all.)")
-    return ""
+    if not parts:
+        return ""
+    return "\n\n(Note to you, not from them: " + "; and ".join(parts) + ".)"
+
+
+def says_no_questions(note):
+    """Whether a steer note asked her not to ask anything this time."""
+    return "don't ask anything" in (note or "")

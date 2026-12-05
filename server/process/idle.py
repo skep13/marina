@@ -54,7 +54,19 @@ def opener_instruction(roll=None):
 _lock = threading.Lock()
 _last_interaction = time.time()
 _spoken_at = []
-_muted = False
+_muted = None     # read from her state on first use; see set_muted
+
+
+def _load_muted():
+    """Muting her outlasts a restart (a deploy restarts the bridge)."""
+    global _muted
+    if _muted is None:
+        try:
+            from process import state
+            _muted = bool(state.local_get("idle_muted", False))
+        except Exception:
+            _muted = False
+    return _muted
 
 
 def enabled():
@@ -70,13 +82,18 @@ def note_interaction():
 
 def muted():
     with _lock:
-        return _muted
+        return _load_muted()
 
 
 def set_muted(value):
     global _muted
     with _lock:
         _muted = bool(value)
+    try:
+        from process import state
+        state.local_put("idle_muted", _muted)
+    except Exception as e:
+        print(f"[idle] couldn't keep the mute: {e}", flush=True)
     return _muted
 
 
@@ -106,7 +123,7 @@ def status():
     with _lock:
         quiet_for = now - _last_interaction
         recent = _recent_count(now)
-        is_muted = _muted
+        is_muted = _load_muted()
     return {
         "enabled": enabled(),
         "muted": is_muted,
@@ -124,7 +141,7 @@ def may_notice(now=None):
         return False
     now = now or time.time()
     with _lock:
-        if _muted or (MAX_PER_HOUR and _recent_count(now) >= MAX_PER_HOUR):
+        if _load_muted() or (MAX_PER_HOUR and _recent_count(now) >= MAX_PER_HOUR):
             return False
     return not in_quiet_hours()
 
@@ -159,7 +176,7 @@ def due(now=None, roll=None, history=None):
         return False
     now = now or time.time()
     with _lock:
-        if _muted:
+        if _load_muted():
             return False
         if now - _last_interaction < MIN_GAP:
             return False

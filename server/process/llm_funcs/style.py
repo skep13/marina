@@ -11,8 +11,10 @@ import re
 from process.config import setting
 from process.text_func.speech import _is_action
 
-_OPENING = re.compile(r"^\s*\*(?!\s)([^*\n]{1,60})(?<!\s)\*[ \t]*\n*[ \t]*")
-_LONGEST = 80  # past this, whatever it starts with isn't a short gesture
+# A gesture can be a whole paragraph of narration ("*she goes very still,
+# her breath catching... looks down at her hands*"); it still counts.
+_OPENING = re.compile(r"^\s*\*(?!\s)([^*\n]{1,500})(?<!\s)\*[ \t]*\n*[ \t]*")
+_LONGEST = 520  # past this, whatever it starts with isn't a gesture
 
 
 def _every():
