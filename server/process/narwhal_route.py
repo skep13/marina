@@ -111,21 +111,52 @@ def _name(route):
     return "security" if route == SECURITY else "coding"
 
 
-def model_for(route):
+# The models the security side can answer with, picked in the apps like
+# Claude's models: narwhal.brains in the config, a list of {id, model, label,
+# hint, context}. The first is the default unless narwhal.brain names
+# another. Without the list there is one, from narwhal.model and .label.
+def brains():
+    """[{id, model, label, hint, context}], the security side's models."""
+    raw = cfg.setting("narwhal", "brains", None)
+    if not (isinstance(raw, list) and raw):
+        raw = [{"id": "default", "model": cfg.setting("narwhal", "model", "narwhal") or "narwhal",
+                "label": cfg.setting("narwhal", "label", "Narwhal · abliterated") or "Narwhal · abliterated"}]
+    out = []
+    for b in raw:
+        if isinstance(b, dict) and b.get("id") and b.get("model"):
+            out.append({"id": str(b["id"]), "model": str(b["model"]),
+                        "label": str(b.get("label") or b["id"]), "hint": str(b.get("hint") or ""),
+                        "context": int(b.get("context") or context_for(SECURITY))})
+    return out
+
+
+def brain(bid=None):
+    """The brain called `bid`, else the default one."""
+    have = brains()
+    for b in have:
+        if b["id"] == bid:
+            return b
+    want = str(cfg.setting("narwhal", "brain", "") or "")
+    return next((b for b in have if b["id"] == want), have[0] if have else None)
+
+
+def model_for(route, bid=None):
     if route == CLAUDE:
         return "claude"
     if route == CODE:
         return str(cfg.setting("narwhal", "code_model", "forge") or "forge")
-    return str(cfg.setting("narwhal", "model", "narwhal") or "narwhal")
+    b = brain(bid)
+    return b["model"] if b else str(cfg.setting("narwhal", "model", "narwhal") or "narwhal")
 
 
-def label_for(route):
+def label_for(route, bid=None):
     """What the apps show under an answer."""
     if route == CLAUDE:
         return "Claude"
     if route == CODE:
         return str(cfg.setting("narwhal", "code_label", "KAT-Coder") or "KAT-Coder")
-    return str(cfg.setting("narwhal", "label", "Narwhal · abliterated") or "Narwhal · abliterated")
+    b = brain(bid)
+    return b["label"] if b else str(cfg.setting("narwhal", "label", "Narwhal") or "Narwhal")
 
 
 def system_for(route):

@@ -41,6 +41,19 @@ TOOLS = [
             "content": {"type": "string", "description": "The whole file as it should be."}},
             "required": ["path", "content"]}}},
     {"type": "function", "function": {
+        "name": "edit_file",
+        "description": "Change part of a text file on the user's Mac: replaces old_text, which must "
+                       "appear exactly once (copy it from read_file, without the line numbers), with "
+                       "new_text. Prefer this to write_file for changes to an existing file. Returns a "
+                       "diff of the change.",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "old_text": {"type": "string", "description": "The exact text to replace, with enough "
+                                                          "around it to be unique."},
+            "new_text": {"type": "string", "description": "What to put in its place."},
+            "replace_all": {"type": "boolean", "description": "Replace every occurrence instead."}},
+            "required": ["path", "old_text", "new_text"]}}},
+    {"type": "function", "function": {
         "name": "run_command",
         "description": "Run a shell command on the user's Mac (zsh) and get its output. The user "
                        "approves it first. Avoid commands that run forever.",
@@ -51,11 +64,24 @@ TOOLS = [
 ]
 
 NAMES = {t["function"]["name"] for t in TOOLS}
+# What Plan mode may use: looking only.
+READ_ONLY = {"list_dir", "read_file", "search_files"}
+CHANGES = {"write_file", "edit_file"}
 
-NOTE = ("You can work on the user's Mac with list_dir, read_file, search_files, write_file and "
-        "run_command. They run on the Mac, not on lab3, so use Mac paths (~ is the user's home). "
-        "Look before you change anything. write_file and run_command ask the user first; if they "
-        "say no, accept it and carry on without.")
+NOTE = ("You can work on the user's Mac with list_dir, read_file, search_files, edit_file, "
+        "write_file and run_command. They run on the Mac, not on lab3, so use Mac paths (~ is the "
+        "user's home). Look before you change anything: read a file before editing it, and use "
+        "edit_file for changes to existing files. After changing code, run its tests or build if "
+        "it has them. The user may be asked to allow changes and commands; if they say no, "
+        "accept it and carry on without.")
+
+
+def folder_note(cwd):
+    """The project folder a chat works in, if it has one."""
+    if not cwd:
+        return ""
+    return (f"The project folder is {cwd}. Relative paths are inside it, and run_command runs "
+            "there unless you give another cwd. Start by looking at what's in it.")
 
 
 def parse(args):
@@ -72,7 +98,7 @@ def step(name, args):
     """The line the apps show for a call, like Claude Code's steps."""
     a = parse(args)
     label = {"list_dir": "List", "read_file": "Read", "search_files": "Search files",
-             "write_file": "Write", "run_command": "Run"}.get(name, name)
+             "write_file": "Write", "edit_file": "Edit", "run_command": "Run"}.get(name, name)
     what = a.get("command") or a.get("path") or ""
     if name == "search_files":
         what = f"{a.get('pattern', '')}  in {a.get('path', '')}"

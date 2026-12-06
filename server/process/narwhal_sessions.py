@@ -93,9 +93,16 @@ class Store:
                               ("tok_s", "REAL")):
                 if col not in have:
                     self.db.execute(f"ALTER TABLE turns ADD COLUMN {col} {kind}")
-            if "claude_session" not in {r[1] for r in self.db.execute("PRAGMA table_info(sessions)")}:
+            if "todos" not in {r[1] for r in self.db.execute("PRAGMA table_info(turns)")}:
+                # The reply's task list (update_todos), as JSON.
+                self.db.execute("ALTER TABLE turns ADD COLUMN todos TEXT")
+            scols = {r[1] for r in self.db.execute("PRAGMA table_info(sessions)")}
+            if "claude_session" not in scols:
                 # The Claude Code session this chat continues (--resume).
                 self.db.execute("ALTER TABLE sessions ADD COLUMN claude_session TEXT")
+            if "cwd" not in scols:
+                # The project folder on the Mac this chat works in.
+                self.db.execute("ALTER TABLE sessions ADD COLUMN cwd TEXT")
             # A reply cut off by a bridge restart is kept as stopped.
             self.db.execute("UPDATE turns SET status='stopped' WHERE status='running'")
 
@@ -112,6 +119,49 @@ class Store:
 MAC_TOOL_WAIT = 300
 MAC_RESULT_CHARS = 60_000
 MAX_TOOL_ROUNDS = 12
+# Working in a project takes more steps: read, edit, run the tests, fix.
+MAX_WORK_ROUNDS = 40
+
+# How lab3's models may work, like Claude Code's permission modes. The bridge
+# enforces plan (no tools that change anything); the Mac app asks or doesn't
+# for the rest, since it runs those tools.
+MODES = ("ask", "auto", "acceptEdits", "bypassPermissions", "plan")
+
+PLAN_NOTE = ("You are in plan mode: look around (read files, search, list folders, search the web) "
+             "but change nothing and run nothing. Finish with a clear, numbered plan of the changes "
+             "you would make, file by file, and what you would run to check them. The user will "
+             "switch modes when they want you to carry it out.")
+
+TODO_TOOL = {"type": "function", "function": {
+    "name": "update_todos",
+    "description": "Keep a short task list the user sees live while you work on something with "
+                   "several steps. Send the whole list each time, with one item in_progress while "
+                   "you work on it. Skip it for simple questions.",
+    "parameters": {"type": "object", "properties": {
+        "todos": {"type": "array", "items": {"type": "object", "properties": {
+            "content": {"type": "string", "description": "The step, a few words, imperative."},
+            "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}},
+            "required": ["content", "status"]}}},
+        "required": ["todos"]}}}
+TODO_NOTE = ("For a task with several steps, keep a task list with update_todos and update it as "
+             "you go.")
+MAX_TODOS = 20
+
+
+def clean_todos(raw):
+    """The todo list as given, kept to what the apps can show."""
+    try:
+        items = json.loads(raw) if isinstance(raw, str) else raw
+        items = items.get("todos") if isinstance(items, dict) else items
+    except ValueError:
+        return []
+    out = []
+    for t in items if isinstance(items, list) else []:
+        if isinstance(t, dict) and str(t.get("content") or "").strip():
+            st = t.get("status") if t.get("status") in ("pending", "in_progress", "completed") else "pending"
+            out.append({"content": " ".join(str(t["content"]).split())[:200], "status": st})
+    return out[:MAX_TODOS]
+
 
 WEB_NOTE = ("Today is {today}. You can search the web (web_search, then open_page for a result "
             "worth reading) when you don't know something or it may have changed since you were "
@@ -128,6 +178,10 @@ class _Run:
         self.quick = False             # answer without thinking first
         self.web = False               # may search the web
         self.mac = False               # may use the Mac's files (sent from the Mac app)
+        self.mode = "auto"             # lab3 models: see MODES
+        self.brain = None              # the security model picked, if any
+        self.cwd = ""                  # the chat's project folder on the Mac
+        self.todos = None              # the reply's task list, once it makes one
 
 
 class Hub:
@@ -170,6 +224,8 @@ class Hub:
         s["running"] = self.running(sid)
         s["seq"] = self.seq.get(sid, 0)
         s["context"] = {r: route_mod.context_for(r) for r in route_mod.PICKABLE}
+        s["brains"] = [{k: b[k] for k in ("id", "label", "hint", "context")} for b in route_mod.brains()]
+        s["cwd"] = s.get("cwd") or ""
         s.pop("claude_session", None)
         if s["running"]:
             # The reply so far, so a device that opens the session mid-reply
@@ -178,12 +234,17 @@ class Hub:
             if live is not None:
                 think, text = self._partial(sid)
                 live["thinking"], live["text"] = think, text
+                if self.runs[sid].todos:
+                    live["todos"] = self.runs[sid].todos
         return s
 
     @staticmethod
     def _turn_out(t):
         t = dict(t)
         t.pop("session_id", None)
+        raw = t.pop("todos", None)
+        if raw:
+            t["todos"] = clean_todos(raw)
         return t
 
     def _partial(self, sid):
@@ -252,7 +313,8 @@ class Hub:
         self._changed(s["id"])
         return self.get(s["id"])
 
-    def send(self, sid, text, route="auto", mode=None, model=None, effort=None, think=None, web=None, mac=None):
+    def send(self, sid, text, route="auto", mode=None, model=None, effort=None, think=None, web=None, mac=None,
+             brain=None, cwd=None):
         """Adds the user's message and starts the reply in the background.
         Returns the user turn and the reply's turn id."""
         text = (text or "").strip()
@@ -275,6 +337,13 @@ class Hub:
             run.quick = think == "quick"
             run.web = bool(web)
             run.mac = bool(mac)
+            if chosen != route_mod.CLAUDE:
+                run.mode = mode if mode in MODES else "auto"
+            run.brain = brain if any(b["id"] == brain for b in route_mod.brains()) else None
+            if cwd is not None:
+                run.cwd = str(cwd).strip()[:500]
+            else:
+                run.cwd = session.get("cwd") or ""
             self.runs[sid] = run
             self.events[sid] = []
 
@@ -283,19 +352,20 @@ class Hub:
         user = {"id": _id(), "n": n + 1, "role": "user", "text": text, "at": now, "status": "ok"}
         self.store.x("INSERT INTO turns (id, session_id, n, role, text, status, at) VALUES (?, ?, ?, ?, ?, 'ok', ?)",
                      (user["id"], sid, user["n"], "user", text, now))
-        model_id, label = route_mod.model_for(chosen), route_mod.label_for(chosen)
+        model_id, label = route_mod.model_for(chosen, run.brain), route_mod.label_for(chosen, run.brain)
         self.store.x("""INSERT INTO turns (id, session_id, n, role, route, model, label, reason, status, at)
                         VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?, 'running', ?)""",
                      (run.turn_id, sid, n + 2, chosen, model_id, label, reason, now))
         title = session["title"]
         if title == "New chat":
             title = _title_from(text)
-        self.store.x("UPDATE sessions SET updated = ?, last_route = ?, title = ? WHERE id = ?",
-                     (now, chosen, title, sid))
+        self.store.x("UPDATE sessions SET updated = ?, last_route = ?, title = ?, cwd = ? WHERE id = ?",
+                     (now, chosen, title, run.cwd or None, sid))
 
         self._emit(sid, {"type": "user", "turn": self._turn_out({**user, "session_id": sid})})
         self._emit(sid, {"type": "start", "turn_id": run.turn_id, "route": chosen, "model": model_id,
-                         "label": label, "reason": reason, "context": route_mod.context_for(chosen)})
+                         "label": label, "reason": reason, "mode": run.mode,
+                         "context": route_mod.context_for(chosen)})
         self._changed(sid)
         history = self._history(sid, before=n + 2)
         if chosen == route_mod.CLAUDE:
@@ -359,7 +429,8 @@ class Hub:
             self.change_n += 1
             self.changes.append((self.change_n, {"type": "mac_tool", "id": tid, "session": sid,
                                                  "turn_id": run.turn_id, "name": name,
-                                                 "args": narwhal_mac.parse(args)}))
+                                                 "args": narwhal_mac.parse(args),
+                                                 "mode": run.mode, "cwd": run.cwd}))
             del self.changes[:-500]
             self.cond.notify_all()
         step = narwhal_mac.step(name, args)
@@ -377,6 +448,10 @@ class Hub:
         result = wait["result"]
         if result.startswith("Denied"):
             step += "  ✗ not allowed"
+        elif name in narwhal_mac.CHANGES:
+            diff = _diff_block(result)
+            if diff:
+                step += "\n" + diff
         return step, result
 
     def tool_result(self, tid, result):
@@ -388,6 +463,36 @@ class Hub:
         wait["result"] = str(result if result is not None else "")[:MAC_RESULT_CHARS]
         wait["event"].set()
         return {"ok": True}
+
+    def _todos(self, sid, run, args):
+        """update_todos: kept on the reply and sent to every device live."""
+        todos = clean_todos(narwhal_mac.parse(args).get("todos") if not isinstance(args, list) else args)
+        run.todos = todos
+        self._emit(sid, {"type": "todos", "turn_id": run.turn_id, "todos": todos})
+        done = sum(t["status"] == "completed" for t in todos)
+        return f"▸ Tasks  {done}/{len(todos)} done", "Saved. The user sees the list."
+
+    def rewind(self, sid, n):
+        """Takes the chat back to before message `n` (a user message): it and
+        everything after go. Returns the session and that message's text, to
+        edit and send again. Claude's own session can't be rewound, so its
+        next reply starts a fresh one with the chat so far."""
+        rows = self.store.q("SELECT * FROM turns WHERE session_id = ? AND n = ?", (sid, int(n)))
+        if not self.store.q("SELECT id FROM sessions WHERE id = ?", (sid,)):
+            raise NotFound(sid)
+        if not rows or rows[0]["role"] != "user":
+            raise ValueError("rewind goes back to one of your messages")
+        if self.running(sid):
+            raise Busy(sid)
+        self.store.x("DELETE FROM turns WHERE session_id = ? AND n >= ?", (sid, int(n)))
+        last = self.store.q("""SELECT route FROM turns WHERE session_id = ? AND role = 'assistant'
+                               AND route IN (?, ?) ORDER BY n DESC LIMIT 1""",
+                            (sid, route_mod.SECURITY, route_mod.CODE))
+        self.store.x("UPDATE sessions SET updated = ?, last_route = ?, claude_session = NULL WHERE id = ?",
+                     (_now(), last[0]["route"] if last else None, sid))
+        self._emit(sid, {"type": "resync"})
+        self._changed(sid)
+        return {"session": self.get(sid), "text": rows[0]["text"]}
 
     def claude_ok(self):
         return narwhal_claude.available()
@@ -503,17 +608,30 @@ class Hub:
                     system = "\n\n".join(p for p in (system, WEB_NOTE.format(today=time.strftime("%A %d %B %Y"))) if p)
                     tools += narwhal_search.TOOLS
                 if run.mac:
-                    system = "\n\n".join(p for p in (system, narwhal_mac.NOTE) if p)
-                    tools += narwhal_mac.TOOLS
+                    allowed = narwhal_mac.READ_ONLY if run.mode == "plan" else narwhal_mac.NAMES
+                    system = "\n\n".join(p for p in (system, narwhal_mac.NOTE,
+                                                       narwhal_mac.folder_note(run.cwd)) if p)
+                    tools += [t for t in narwhal_mac.TOOLS if t["function"]["name"] in allowed]
+                if run.mac:
+                    tools.append(TODO_TOOL)
+                    system = "\n\n".join(p for p in (system, TODO_NOTE) if p)
+                if run.mode == "plan":
+                    system = "\n\n".join(p for p in (system, PLAN_NOTE) if p)
 
                 def run_tool(name, args):
+                    if name == "update_todos":
+                        return self._todos(sid, run, args)
                     if name in narwhal_mac.NAMES:
+                        if run.mode == "plan" and name not in narwhal_mac.READ_ONLY:
+                            return narwhal_mac.step(name, args) + "  ✗ plan mode", \
+                                "Not in plan mode: describe the change in your plan instead."
                         return self._mac_tool(sid, run, name, args)
                     return self.run_tool(name, args)
-                stream = narwhal.events(client, history, route_mod.model_for(chosen), system,
+                stream = narwhal.events(client, history, route_mod.model_for(chosen, run.brain), system,
                                         self.error_message, cancel=lambda: run.cancel,
                                         thinking=not run.quick, tools=tools or None,
-                                        run_tool=run_tool if tools else None, max_rounds=MAX_TOOL_ROUNDS)
+                                        run_tool=run_tool if tools else None,
+                                        max_rounds=MAX_WORK_ROUNDS if run.mac else MAX_TOOL_ROUNDS)
             for ev in stream:
                 if ev["type"] in ("think", "text"):
                     (think if ev["type"] == "think" else text).append(ev["text"])
@@ -524,11 +642,12 @@ class Hub:
             end = {"type": "error", "message": self.error_message(e)}
         status = {"done": "ok", "stopped": "stopped"}.get(end["type"], "error")
         self.store.x("""UPDATE turns SET text = ?, thinking = ?, seconds = ?, think_seconds = ?,
-                        status = ?, error = ?, prompt_tokens = ?, completion_tokens = ?, tok_s = ?
-                        WHERE id = ?""",
+                        status = ?, error = ?, prompt_tokens = ?, completion_tokens = ?, tok_s = ?,
+                        todos = ? WHERE id = ?""",
                      ("".join(text), "".join(think), end.get("seconds"), end.get("think_seconds"),
                       status, end.get("message"), end.get("prompt_tokens"),
-                      end.get("completion_tokens"), end.get("tok_s"), run.turn_id))
+                      end.get("completion_tokens"), end.get("tok_s"),
+                      json.dumps(run.todos) if run.todos else None, run.turn_id))
         self.store.x("UPDATE sessions SET updated = ? WHERE id = ?", (_now(), sid))
         turn = self.store.q("SELECT * FROM turns WHERE id = ?", (run.turn_id,))
         with self.cond:
@@ -700,6 +819,17 @@ class Hub:
                 yield {"type": "ping"}
             for e in out:
                 yield e
+
+
+def _diff_block(result):
+    """The ```diff block a Mac edit returns, cut short for the steps list."""
+    m = re.search(r"```diff\n(.*?)```", result or "", re.S)
+    if not m:
+        return ""
+    lines = m.group(1).rstrip("\n").split("\n")
+    if len(lines) > 60:
+        lines = lines[:60] + [f"… {len(lines) - 60} more lines"]
+    return "```diff\n" + "\n".join(lines) + "\n```"
 
 
 def _title_from(text):

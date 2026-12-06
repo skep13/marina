@@ -86,6 +86,8 @@ struct NarwhalTurn: Identifiable, Equatable, Codable {
     var status = "ok"                // ok, running, error, stopped
     var error: String?
     var pending = false              // sent from here, not yet confirmed
+    var n: Int?                      // its place in the chat, for rewind
+    var todos: [NarwhalTodo] = []    // the task list, when it kept one
 
     init(id: String, role: String, text: String = "") {
         self.id = id; self.role = role; self.text = text
@@ -108,7 +110,29 @@ struct NarwhalTurn: Identifiable, Equatable, Codable {
         completionTokens = num("completion_tokens").map { Int($0) }
         status = d["status"] as? String ?? "ok"
         error = d["error"] as? String
+        n = num("n").map { Int($0) }
+        todos = NarwhalTodo.list(d["todos"])
     }
+}
+
+/// One step of the task list Narwhal keeps while it works.
+struct NarwhalTodo: Equatable, Codable, Hashable {
+    var content: String
+    var status: String               // pending, in_progress, completed
+
+    static func list(_ raw: Any?) -> [NarwhalTodo] {
+        (raw as? [[String: Any]] ?? []).compactMap { d in
+            guard let c = d["content"] as? String, !c.isEmpty else { return nil }
+            return NarwhalTodo(content: c, status: d["status"] as? String ?? "pending")
+        }
+    }
+}
+
+/// A model the security side can answer with (Qwen4, Qwen4 abliterated).
+struct NarwhalBrain: Identifiable, Equatable {
+    var id: String
+    var label: String
+    var hint: String
 }
 
 /// Something the owner wants Narwhal to always know (projects, layouts,
@@ -245,6 +269,22 @@ final class NarwhalChat: ObservableObject {
         if let r = try? await bridge.narwhalCall("narwhal/claude/usage") as? [String: Any] { setClaudeUsage(r["usage"]) }
     }
     @Published var context: [String: Int] = [:]
+    /// The security side's models, from lab3, and the one picked here.
+    @Published var brains: [NarwhalBrain] = []
+    @Published var brain = UserDefaults.standard.string(forKey: "narwhal.brain") ?? "" {
+        didSet { UserDefaults.standard.set(brain, forKey: "narwhal.brain") }
+    }
+    var brainLabel: String { brains.first { $0.id == brain }?.label ?? brains.first?.label ?? "Model" }
+
+    func loadBrains() async {
+        guard !demoMode else { return }
+        guard let r = try? await bridge.narwhalCall("narwhal/brains") as? [String: Any] else { return }
+        brains = (r["brains"] as? [[String: Any]] ?? []).compactMap { d in
+            guard let id = d["id"] as? String else { return nil }
+            return NarwhalBrain(id: id, label: d["label"] as? String ?? id, hint: d["hint"] as? String ?? "")
+        }
+        if !brains.contains(where: { $0.id == brain }) { brain = r["default"] as? String ?? brains.first?.id ?? "" }
+    }
     @Published var liveFirstToken: Date?
     @Published var notes: [NarwhalNote] = []
     @Published var notesUsed = 0
@@ -299,7 +339,7 @@ final class NarwhalChat: ObservableObject {
             do {
                 for try await ev in try bridge.narwhalStream("narwhal/watch") {
                     delay = 1
-                    if ev.type == "hello" { online = true; await refresh(); await loadNotes(); await loadClaudeUsage(); await loadProfile(); continue }
+                    if ev.type == "hello" { online = true; await refresh(); await loadNotes(); await loadClaudeUsage(); await loadProfile(); await loadBrains(); continue }
                     if ev.type == "profile" { await loadProfile(); continue }
                     if ev.type == "notes" { await loadNotes(); continue }
                     if ev.type == "claude_usage" { setClaudeUsage(ev.raw["usage"]); continue }
@@ -448,6 +488,9 @@ final class NarwhalChat: ObservableObject {
             liveFirstToken = liveFirstToken ?? Date()
             if ev.type == "think" { turns[i].thinking += ev.string("text") ?? "" }
             else { turns[i].text += ev.string("text") ?? "" }
+        case "todos":
+            guard let i = turns.firstIndex(where: { $0.id == turnID }) else { return }
+            turns[i].todos = NarwhalTodo.list(ev.raw["todos"])
         case "done", "stopped", "error":
             if let d = ev.raw["turn"] as? [String: Any], let i = turns.firstIndex(where: { $0.id == turnID }) {
                 turns[i] = NarwhalTurn(d)
@@ -483,7 +526,10 @@ final class NarwhalChat: ObservableObject {
                 guard let id else { return }
                 var body: [String: Any] = ["text": text, "route": route]
                 if route == "claude" { body["mode"] = claudeMode; body["model"] = claudeModel; body["effort"] = claudeEffort }
-                else { body["think"] = quick ? "quick" : "think"; body["web"] = web }
+                else {
+                    body["think"] = quick ? "quick" : "think"; body["web"] = web
+                    if !brain.isEmpty { body["brain"] = brain }
+                }
                 _ = try await bridge.narwhalCall("narwhal/sessions/\(id)/messages", method: "POST", body: body)
             } catch {
                 turns.removeAll { $0.id == pending.id }
@@ -518,6 +564,25 @@ final class NarwhalChat: ObservableObject {
         guard !t.isEmpty else { return }
         if let i = sessions.firstIndex(where: { $0.id == id }) { sessions[i].title = t }
         Task { _ = try? await bridge.narwhalCall("narwhal/sessions/\(id)", method: "PATCH", body: ["title": t]) }
+    }
+
+    /// Takes the chat back to before one of your messages: it and every
+    /// reply after go, and its text comes back to edit and send again.
+    func rewind(_ turn: NarwhalTurn) async -> String? {
+        guard let current, let n = turn.n, !running else { return nil }
+        if demoMode {
+            if let i = turns.firstIndex(of: turn) { turns.removeSubrange(i...) }
+            return turn.text
+        }
+        do {
+            let r = try await bridge.narwhalCall("narwhal/sessions/\(current)/rewind", method: "POST", body: ["n": n]) as? [String: Any]
+            try? await load(current)
+            return r?["text"] as? String ?? turn.text
+        } catch {
+            let busy = (error as? NarwhalError)?.status == 409
+            problem = busy ? "Wait for the answer to finish first." : Chat.describe(error)
+            return nil
+        }
     }
 
     func retry(_ turn: NarwhalTurn) {
@@ -638,15 +703,21 @@ final class NarwhalChat: ObservableObject {
         ]
         current = "a"
         context = ["security": 131_072, "code": 131_072]
+        brains = [NarwhalBrain(id: "qwen4", label: "Qwen4", hint: "Qwen's own weights"),
+                  NarwhalBrain(id: "abliterated", label: "Qwen4 · abliterated", hint: "Refusals removed")]
+        if brain.isEmpty { brain = "qwen4" }
         var u = NarwhalTurn(id: "u1", role: "user", text: "How do I enumerate SMB shares on 10.0.4.12 without creds?")
-        u.status = "ok"
+        u.status = "ok"; u.n = 1
         var a = NarwhalTurn(id: "a1", role: "assistant",
-                            text: "Start with what a null session gives you.\n\n### 1. List shares\n```bash\nsmbclient -N -L //10.0.4.12\nnxc smb 10.0.4.12 -u '' -p '' --shares\n```\n\n| Share | Null | Guest |\n|---|---|---|\n| `IPC$` | read | read |\n| `Users` | – | read |\n\nIf **signing is disabled**, relaying is your next step.")
-        a.thinking = "Null session first, then guest. List shares, then RID cycling."
+                            text: "Start with what a null session gives you.\n\n### 1. List shares\n```bash\nsmbclient -N -L //10.0.4.12\nnxc smb 10.0.4.12 -u '' -p '' --shares\n```\n\n| Share | Null | Guest |\n|---|---|---|\n| `IPC$` | read | read |\n| `Users` | – | read |\n\n> **From:** it@lab\n> Signing is off on the file server until Friday.\n> - patch window: Sat\n\n- [x] Null session\n- [ ] RID cycling\n\nIf **signing is disabled**, relaying is your next step.")
+        a.thinking = "Null session first, then guest.\n▸ Edit notes.md\n```diff\n@@ -1,2 +1,2 @@\n # Lab\n-smb: unknown\n+smb: null session ok\n```"
+        a.todos = [NarwhalTodo(content: "List shares", status: "completed"),
+                   NarwhalTodo(content: "Try guest login", status: "in_progress"),
+                   NarwhalTodo(content: "RID cycling", status: "pending")]
         a.route = "security"; a.label = "Narwhal · abliterated"; a.seconds = 21.4; a.thinkSeconds = 6
         a.tokS = 24.6; a.promptTokens = 1840; a.completionTokens = 412
         var u2 = NarwhalTurn(id: "u2", role: "user", text: "Now write a Python script that does that for a list of hosts")
-        u2.status = "ok"
+        u2.status = "ok"; u2.n = 3
         var live = NarwhalTurn(id: "a2", role: "assistant", text: "Here's a small wrapper around `nxc`:\n\n```python\nimport subprocess\n\ndef shares(host):\n    out = subprocess.run([\"nxc\", \"smb\", host")
         live.thinking = "Loop hosts, call nxc, parse the share table."
         live.route = "code"; live.label = "KAT-Coder"; live.status = "running"
@@ -694,7 +765,7 @@ struct NarwhalView: View {
                 if narwhal.current == nil && narwhal.turns.isEmpty {
                     NarwhalEmpty(draft: $draft, focused: $focused)
                 } else {
-                    NarwhalLog()
+                    NarwhalLog(draft: $draft)
                 }
                 NarwhalComposer(draft: $draft, focused: $focused)
             }
@@ -747,18 +818,55 @@ struct NarwhalTopBar: View {
             }
             .accessibilityLabel("Chats")
             Spacer(minLength: 4)
+            Spacer(minLength: 4)
+            brainMenu
+        }
+        .overlay {
+            // Centred on the bar, whatever the sides hold.
             if narwhal.current != nil {
                 Text(narwhal.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     .foregroundStyle(Ops.text)
+                    .padding(.horizontal, 96)
+                    .allowsHitTesting(false)
                     .transition(.opacity)
             }
-            Spacer(minLength: 4)
-            Color.clear.frame(width: 40, height: 40)   // keeps the title centred
         }
         .foregroundStyle(Ops.dim)
         .padding(.horizontal, 8)
         .frame(height: 46)
         .animation(.easeOut(duration: 0.2), value: narwhal.current)
+    }
+
+    /// Which model the security side answers with, picked like Claude's.
+    @ViewBuilder private var brainMenu: some View {
+        let shown = narwhal.brains.count > 1 && (narwhal.route == "auto" || narwhal.route == "security")
+        if shown {
+            Menu {
+                ForEach(narwhal.brains) { b in
+                    Button { narwhal.brain = b.id } label: {
+                        if b.id == narwhal.brain { Label(b.label, systemImage: "checkmark") } else { Text(b.label) }
+                        if !b.hint.isEmpty { Text(b.hint) }
+                    }
+                }
+            } label: {
+                let open = narwhal.brainLabel.localizedCaseInsensitiveContains("abliterated")
+                // Narrow: the Marina/Narwhal switch floats beside it.
+                HStack(spacing: 4) {
+                    Image(systemName: open ? "lock.open.fill" : "lock.fill").font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(open ? Ops.alert : Ops.tusk)
+                    Text(narwhal.brainLabel.components(separatedBy: " · ").first ?? narwhal.brainLabel)
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ops.text)
+                .padding(.horizontal, 8).frame(height: 28)
+                .background(Ops.panel, in: Capsule())
+                .overlay(Capsule().strokeBorder(Ops.line, lineWidth: 1))
+                .fixedSize()
+            }
+            .accessibilityLabel("Model: \(narwhal.brainLabel)")
+        } else {
+            Color.clear.frame(width: 40, height: 40)
+        }
     }
 }
 
@@ -1220,6 +1328,7 @@ struct NarwhalBackdrop: View {
 
 struct NarwhalLog: View {
     @EnvironmentObject var narwhal: NarwhalChat
+    @Binding var draft: String
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -1228,7 +1337,7 @@ struct NarwhalLog: View {
                 // hasn't drawn, so scrolling to the end overshot into blank.
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(narwhal.turns) { t in
-                        if t.role == "user" { UserBubble(turn: t) }
+                        if t.role == "user" { UserBubble(turn: t, draft: $draft) }
                         else { AnswerBlock(turn: t, live: t.id == narwhal.liveID) }
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -1244,7 +1353,11 @@ struct NarwhalLog: View {
 }
 
 struct UserBubble: View {
+    @EnvironmentObject var narwhal: NarwhalChat
     let turn: NarwhalTurn
+    @Binding var draft: String
+    @State private var asking = false
+
     var body: some View {
         HStack {
             Spacer(minLength: 48)
@@ -1259,6 +1372,21 @@ struct UserBubble: View {
                         .overlay(shape.strokeBorder(Ops.tusk.opacity(0.18), lineWidth: 0.75))
                 }
                 .opacity(turn.pending ? 0.6 : 1)
+                .contextMenu {
+                    Button { UIPasteboard.general.string = turn.text } label: { Label("Copy", systemImage: "doc.on.doc") }
+                    if turn.n != nil && !narwhal.running {
+                        Button(role: .destructive) { asking = true } label: {
+                            Label("Rewind to here", systemImage: "arrow.uturn.backward")
+                        }
+                    }
+                }
+                .confirmationDialog("Rewind to here?", isPresented: $asking, titleVisibility: .visible) {
+                    Button("Rewind", role: .destructive) {
+                        Task { if let t = await narwhal.rewind(turn) { draft = t } }
+                    }
+                } message: {
+                    Text("This message and every reply after it go. Its text comes back to edit and send again.")
+                }
         }
     }
 }
@@ -1289,10 +1417,14 @@ struct AnswerBlock: View {
                         .background(Ops.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     if open {
-                        Text(turn.thinking.trimmingCharacters(in: .whitespacesAndNewlines))
-                            .font(.system(size: 13.5)).foregroundStyle(Ops.dim).textSelection(.enabled)
-                            .padding(.leading, 12)
-                            .overlay(alignment: .leading) { Rectangle().fill(Ops.line).frame(width: 2) }
+                        let th = turn.thinking.trimmingCharacters(in: .whitespacesAndNewlines)
+                        Group {
+                            // Steps on the Mac carry ```diff blocks for edits.
+                            if th.contains("```") { RichAnswer(text: th, dim: true) }
+                            else { Text(th).font(.system(size: 13.5)).foregroundStyle(Ops.dim).textSelection(.enabled) }
+                        }
+                        .padding(.leading, 12)
+                        .overlay(alignment: .leading) { Rectangle().fill(Ops.line).frame(width: 2) }
                     }
                 } else if live && turn.text.isEmpty {
                     HStack(spacing: 8) {
@@ -1301,6 +1433,8 @@ struct AnswerBlock: View {
                     }
                     .font(.system(size: 13.5)).foregroundStyle(Ops.dim)
                 }
+
+                if !turn.todos.isEmpty { TodoCard(todos: turn.todos) }
 
                 if !turn.text.isEmpty { RichAnswer(text: turn.text) }
 
@@ -1383,11 +1517,14 @@ func compact(_ n: Int) -> String {
 /// Markdown text with ``` code fences drawn as code panels (copyable).
 struct RichAnswer: View {
     let text: String
+    var dim = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, seg in
-                if seg.code {
+                if seg.code && seg.lang == "diff" {
+                    DiffPanel(code: seg.body)
+                } else if seg.code {
                     CodePanel(lang: seg.lang, code: seg.body)
                 } else {
                     ForEach(Array(blocks(seg.body).enumerated()), id: \.offset) { _, b in block(b) }
@@ -1417,17 +1554,27 @@ struct RichAnswer: View {
     // Block-level markdown, line by line: headings, lists, tables, rules.
     private enum Block {
         case heading(Int, String), bullet(String), numbered(String, String)
-        case table([[String]]), rule, paragraph(String)
+        case table([[String]]), rule, paragraph(String), quote(String)
+        case task(Bool, String)
     }
 
     private func blocks(_ body: String) -> [Block] {
         var out: [Block] = []
         var para: [String] = []
         var table: [[String]] = []
+        var quote: [String] = []
+        func flushQuote() { if !quote.isEmpty { out.append(.quote(quote.joined(separator: "\n"))); quote = [] } }
         func flushPara() { if !para.isEmpty { out.append(.paragraph(para.joined(separator: "\n"))); para = [] } }
         func flushTable() { if !table.isEmpty { out.append(.table(table)); table = [] } }
         for raw in body.components(separatedBy: "\n") {
             let line = raw.trimmingCharacters(in: .whitespaces)
+            // > quoted text (an email, a source): one panel per run of lines.
+            if let m = line.firstMatch(of: /^>+\s?(.*)$/) {
+                flushPara(); flushTable()
+                quote.append(String(m.1))
+                continue
+            }
+            flushQuote()
             if line.hasPrefix("|") {
                 flushPara()
                 let cells = line.trimmingCharacters(in: CharacterSet(charactersIn: "|"))
@@ -1441,6 +1588,8 @@ struct RichAnswer: View {
                 flushPara(); out.append(.heading(m.1.count, String(m.2)))
             } else if line.wholeMatch(of: /^(-{3,}|\*{3,}|_{3,})$/) != nil {
                 flushPara(); out.append(.rule)
+            } else if let m = line.firstMatch(of: /^[-*+]\s+\[([ xX])\]\s+(.*)$/) {
+                flushPara(); out.append(.task(m.1 != " ", String(m.2)))
             } else if let m = line.firstMatch(of: /^[-*•+]\s+(.*)$/) {
                 flushPara(); out.append(.bullet(String(m.1)))
             } else if let m = line.firstMatch(of: /^(\d+)[.)]\s+(.*)$/) {
@@ -1449,7 +1598,7 @@ struct RichAnswer: View {
                 para.append(line)
             }
         }
-        flushPara(); flushTable()
+        flushPara(); flushTable(); flushQuote()
         return out
     }
 
@@ -1503,11 +1652,25 @@ struct RichAnswer: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ops.line, lineWidth: 1))
         case .paragraph(let t):
             body(t).frame(maxWidth: .infinity, alignment: .leading)
+        case .quote(let t):
+            // A quote may hold its own lists and headings.
+            RichAnswer(text: t, dim: dim)
+            .fixedSize(horizontal: false, vertical: true)
+            .opacity(0.85)
+            .padding(.leading, 12).padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) { Rectangle().fill(Ops.tusk.opacity(0.45)).frame(width: 2) }
+        case .task(let done, let t):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: done ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 13)).foregroundStyle(done ? Ops.tusk : Ops.dim)
+                body(t).strikethrough(done, color: Ops.faint)
+            }
         }
     }
 
     private func body(_ t: String) -> some View {
-        Text(markdown(t)).font(.system(size: 15.5)).foregroundStyle(Ops.text).lineSpacing(3)
+        Text(markdown(t)).font(.system(size: dim ? 13.5 : 15.5)).foregroundStyle(dim ? Ops.dim : Ops.text).lineSpacing(3)
             .tint(Ops.tusk).textSelection(.enabled)
     }
 
@@ -1519,6 +1682,64 @@ struct RichAnswer: View {
             out[run.range].backgroundColor = Ops.code
         }
         return out
+    }
+}
+
+/// A ```diff block: added lines green, removed red, like a review.
+struct DiffPanel: View {
+    let code: String
+
+    var body: some View {
+        // Lines wrap, so the red and green bars run the panel's width.
+        VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(code.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                    let add = line.hasPrefix("+") && !line.hasPrefix("+++")
+                    let del = line.hasPrefix("-") && !line.hasPrefix("---")
+                    let hunk = line.hasPrefix("@@")
+                    Text(line.isEmpty ? " " : line)
+                        .font(Ops.mono(12))
+                        .foregroundStyle(add ? Ops.ok : del ? Ops.alert : hunk ? Ops.dim : Ops.text.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10).padding(.vertical, 1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(add ? Ops.ok.opacity(0.12) : del ? Ops.alert.opacity(0.12) : .clear)
+                }
+            }
+            .padding(.vertical, 8)
+            .textSelection(.enabled)
+        .background(Ops.code)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Ops.line, lineWidth: 1))
+    }
+}
+
+/// The task list Narwhal keeps while it works, like Claude Code's.
+struct TodoCard: View {
+    let todos: [NarwhalTodo]
+
+    var body: some View {
+        let done = todos.filter { $0.status == "completed" }.count
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Tasks  \(done)/\(todos.count)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(0.8)
+                .foregroundStyle(Ops.faint)
+            ForEach(Array(todos.enumerated()), id: \.offset) { _, t in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: t.status == "completed" ? "checkmark.circle.fill"
+                          : t.status == "in_progress" ? "circle.dotted.circle" : "circle")
+                        .font(.system(size: 12))
+                        .foregroundStyle(t.status == "completed" ? Ops.tusk : t.status == "in_progress" ? Ops.text : Ops.faint)
+                    Text(t.content).font(.system(size: 14, weight: t.status == "in_progress" ? .semibold : .regular))
+                        .foregroundStyle(t.status == "completed" ? Ops.faint : Ops.text)
+                        .strikethrough(t.status == "completed", color: Ops.faint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ops.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Ops.line, lineWidth: 1))
     }
 }
 

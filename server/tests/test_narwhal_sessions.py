@@ -221,6 +221,9 @@ def test_a_second_device_joining_mid_reply_sees_all_of_it(tmp_path):
     h = ns.Hub(path=tmp_path / "n.db", client=FakeClient(gate=gate))
     s = h.create()
     h.send(s["id"], "nmap it")                      # the Mac asks
+    end = time.monotonic() + 5                      # until the reply is under way
+    while not any(e["type"] == "think" for e in h.events.get(s["id"], [])) and time.monotonic() < end:
+        time.sleep(0.01)
     snap = h.get(s["id"])                           # the phone opens the session
     assert snap["running"] and snap["turns"][1]["thinking"] == "thinking"
     follow = h.follow(s["id"])                      # and follows from the live reply
@@ -754,3 +757,107 @@ def test_mac_tool_gives_up_when_the_mac_is_away(tmp_path, monkeypatch):
     assert "didn't answer" in client.calls[1]["messages"][-1]["content"]
     with pytest.raises(ns.NotFound):
         h.tool_result("gone", "late")
+
+
+# --- picking the model, modes, todos, rewind ------------------------------------
+
+BRAINS_CFG = [{"id": "qwen4", "model": "narwhal-qwen4", "label": "Qwen4"},
+              {"id": "abliterated", "model": "narwhal", "label": "Qwen4 · abliterated"}]
+
+
+def with_brains(monkeypatch, extra=None):
+    vals = {("narwhal", "brains"): BRAINS_CFG, **(extra or {})}
+    monkeypatch.setattr(nr.cfg, "setting", lambda s, k, d=None: vals.get((s, k), d))
+
+
+def test_brains_come_from_config_and_the_first_is_the_default(monkeypatch):
+    with_brains(monkeypatch)
+    assert [b["id"] for b in nr.brains()] == ["qwen4", "abliterated"]
+    assert nr.model_for(nr.SECURITY) == "narwhal-qwen4"
+    assert nr.model_for(nr.SECURITY, "abliterated") == "narwhal"
+    assert nr.label_for(nr.SECURITY, "abliterated") == "Qwen4 · abliterated"
+    assert nr.model_for(nr.SECURITY, "nope") == "narwhal-qwen4"     # unknown: the default
+    with_brains(monkeypatch, {("narwhal", "brain"): "abliterated"})
+    assert nr.model_for(nr.SECURITY) == "narwhal"
+
+
+def test_without_a_brains_list_the_old_model_setting_is_the_one(monkeypatch):
+    vals = {("narwhal", "model"): "cybertiel", ("narwhal", "label"): "Cyber"}
+    monkeypatch.setattr(nr.cfg, "setting", lambda s, k, d=None: vals.get((s, k), d))
+    assert [(b["model"], b["label"]) for b in nr.brains()] == [("cybertiel", "Cyber")]
+
+
+def test_the_picked_brain_answers_and_shows_on_the_turn(monkeypatch, hub):
+    with_brains(monkeypatch)
+    s = hub.create()
+    assert [b["id"] for b in s["brains"]] == ["qwen4", "abliterated"]
+    send_and_wait(hub, s["id"], "nmap my subnet", "security", )
+    hub.send(s["id"], "now enumerate SMB shares", "security", brain="abliterated")
+    ns.wait_idle(hub, s["id"])
+    assert [c["model"] for c in hub.fake.calls] == ["narwhal-qwen4", "narwhal"]
+    assert hub.get(s["id"])["turns"][-1]["label"] == "Qwen4 · abliterated"
+
+
+def test_plan_mode_only_looks_and_says_so(tmp_path):
+    client = ScriptClient([[tool_chunk(0, "w", "edit_file", '{"path": "a.py", "old_text": "x", "new_text": "y"}')],
+                           [chunk("1. Change x to y in a.py.")]])
+    h = ns.Hub(path=tmp_path / "p.db", client=lambda: client, error_message=str)
+    seen, stop = mac_answerer(h, lambda ev: "should not run")
+    s = h.create()
+    time.sleep(0.2)
+    h.send(s["id"], "fix the bug", "code", mode="plan", mac=True, cwd="~/proj")
+    ns.wait_idle(h, s["id"])
+    stop.set()
+    first = client.calls[0]
+    names = {t["function"]["name"] for t in first["tools"]}
+    assert names >= {"read_file", "list_dir", "search_files", "update_todos"}
+    assert not names & {"write_file", "edit_file", "run_command"}
+    assert "plan mode" in first["messages"][0]["content"] and "~/proj" in first["messages"][0]["content"]
+    assert seen == []                                    # nothing reached the Mac
+    assert "✗ plan mode" in h.get(s["id"])["turns"][-1]["thinking"]
+
+
+def test_mode_and_folder_go_to_the_mac_and_edits_show_their_diff(tmp_path):
+    client = ScriptClient([[tool_chunk(0, "e", "edit_file", '{"path": "a.py", "old_text": "x = 1", "new_text": "x = 2"}')],
+                           [chunk("Done.")]])
+    h = ns.Hub(path=tmp_path / "e.db", client=lambda: client, error_message=str)
+    seen, stop = mac_answerer(h, lambda ev: "Edited ~/proj/a.py (1 change).\n```diff\n-x = 1\n+x = 2\n```")
+    s = h.create()
+    time.sleep(0.2)
+    h.send(s["id"], "set x to 2", "code", mode="acceptEdits", mac=True, cwd="~/proj")
+    ns.wait_idle(h, s["id"])
+    stop.set()
+    assert seen[0]["mode"] == "acceptEdits" and seen[0]["cwd"] == "~/proj"
+    thinking = h.get(s["id"])["turns"][-1]["thinking"]
+    assert "▸ Edit  a.py" in thinking and "```diff\n-x = 1\n+x = 2\n```" in thinking
+    assert h.get(s["id"])["cwd"] == "~/proj"            # the chat keeps its folder
+    h.send(s["id"], "and y?", "code", mac=True)
+    ns.wait_idle(h, s["id"])
+    assert "~/proj" in client.calls[-1]["messages"][0]["content"]
+
+
+def test_todos_stream_live_and_stay_on_the_turn(tmp_path):
+    todos = '{"todos": [{"content": "Read the code", "status": "completed"}, {"content": "Fix it", "status": "in_progress"}, {"content": "", "status": "x"}]}'
+    client = ScriptClient([[tool_chunk(0, "t", "update_todos", todos)], [chunk("Working on it.")]])
+    h = ns.Hub(path=tmp_path / "t.db", client=lambda: client, error_message=str)
+    s = h.create()
+    h.send(s["id"], "fix the build", "code", mac=True)
+    ns.wait_idle(h, s["id"])
+    evs = [e for e in h.events[s["id"]] if e["type"] == "todos"]
+    want = [{"content": "Read the code", "status": "completed"}, {"content": "Fix it", "status": "in_progress"}]
+    assert evs and evs[0]["todos"] == want
+    turn = h.get(s["id"])["turns"][-1]
+    assert turn["todos"] == want and "▸ Tasks  1/2 done" in turn["thinking"]
+
+
+def test_rewind_drops_that_message_and_after_and_hands_its_text_back(hub):
+    s = hub.create()
+    send_and_wait(hub, s["id"], "first")
+    send_and_wait(hub, s["id"], "second")
+    out = hub.rewind(s["id"], 3)
+    assert out["text"] == "second"
+    assert [t["text"] for t in out["session"]["turns"]] == ["first", "Hello there."]
+    with pytest.raises(ValueError):
+        hub.rewind(s["id"], 2)                           # an answer, not one of yours
+    with pytest.raises(ns.NotFound):
+        hub.rewind("nope", 1)

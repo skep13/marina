@@ -495,12 +495,14 @@ class NarwhalImportIn(BaseModel):
 class NarwhalMessageIn(BaseModel):
     text: str
     route: str = "auto"      # auto, security, code or claude
-    mode: str | None = None  # claude: acceptEdits, bypassPermissions or plan
+    mode: str | None = None  # claude: acceptEdits, bypassPermissions or plan; lab3 models: also ask, auto
     model: str | None = None # claude: opus, sonnet, haiku, fable (or its default)
     effort: str | None = None # claude: low, medium, high, xhigh, max (or its default)
     think: str | None = None  # lab3 models: "quick" answers without thinking first
     web: bool | None = None   # lab3 models: may search the web (SearXNG)
     mac: bool | None = None   # lab3 models: may use the Mac's files (the Mac app runs the tools)
+    brain: str | None = None  # security side: which model (see /narwhal/brains)
+    cwd: str | None = None    # the chat's project folder on the Mac ("" to clear)
 
 
 @app.get("/narwhal/sessions")
@@ -537,7 +539,27 @@ def narwhal_session_delete(sid: str):
 @app.post("/narwhal/sessions/{sid}/messages")
 def narwhal_session_send(sid: str, body: NarwhalMessageIn):
     return _narwhal_call(_narwhal_hub().send, sid, body.text, body.route, body.mode, body.model, body.effort,
-                        body.think, body.web, body.mac)
+                        body.think, body.web, body.mac, body.brain, body.cwd)
+
+
+class NarwhalRewindIn(BaseModel):
+    n: int
+
+
+@app.post("/narwhal/sessions/{sid}/rewind")
+def narwhal_session_rewind(sid: str, body: NarwhalRewindIn):
+    """Back to before one of your messages: it and everything after go, and
+    its text comes back to edit and send again."""
+    return _narwhal_call(_narwhal_hub().rewind, sid, body.n)
+
+
+@app.get("/narwhal/brains")
+def narwhal_brains():
+    """The models the security side can answer with, default first."""
+    from process import narwhal_route as nr
+    default = nr.brain()
+    return {"brains": [{k: b[k] for k in ("id", "label", "hint", "context")} for b in nr.brains()],
+            "default": default["id"] if default else None}
 
 
 class NarwhalAppendIn(BaseModel):
