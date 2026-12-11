@@ -7,15 +7,17 @@
     "start": "electron .",
     "test": "node test/run-checks.js",
     "dist": "electron-builder --mac --dir",
-    "dmg": "electron-builder --mac"
+    "dmg": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux --arm64"
   },
   "license": "MIT",
-  "dependencies": {},
   "devDependencies": {
+    "@mediapipe/tasks-vision": "^1.3.0",
     "@pixiv/three-vrm": "^3.5.5",
     "electron": "^44.2.0",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
+    "kalidokit": "^1.1.5",
     "three": "^0.185.1"
   },
   "productName": "Marina",
@@ -93,7 +95,28 @@
           "path": "/Applications"
         }
       ]
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "tar.gz",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "executableName": "marina",
+      "synopsis": "Desktop avatar assistant",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "Marina"
+        }
+      },
+      "syncDesktopName": true
     }
   },
-  "author": "Jacob Matthews"
+  "author": "Jacob Matthews",
+  "desktopName": "marina.desktop"
 }
