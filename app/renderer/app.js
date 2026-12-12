@@ -17,6 +17,12 @@ let CLIP_W = 1080, CLIP_H = 1920;
 // small in a corner of the clip. null is the normal close-up.
 let recordWidth = null;
 if (RECORD) document.documentElement.classList.add('record');
+// Stream mode (stream.js): she's on screen for OBS and your voice, already
+// changed into hers, moves her lips. No chat, no TTS, nothing of her own.
+const STREAM = !WEB && !RECORD && new URLSearchParams(location.search).has('stream');
+if (STREAM) document.documentElement.classList.add('stream');
+let micLive = false;   // stream.js has a voice input feeding the analyser
+let tracker = null;    // tracking.js: your webcam moving her, in stream mode
 let recordFrame = null;   // record.js draws each finished frame into the clip
 
 const el = (id) => document.getElementById(id);
@@ -604,7 +610,7 @@ if (ROUTE) {
 
 function ensureAudio() {
   // A recording holds on to its context: a new one would cut the tap.
-  if (audioCtx && audioStale && utterance.epoch < 0 && !RECORD) {
+  if (audioCtx && audioStale && utterance.epoch < 0 && !RECORD && !STREAM) {
     audioStale = false;
     audioCtx.close().catch(() => {});
     audioCtx = null;
@@ -623,7 +629,15 @@ function ensureAudio() {
     analyser.smoothingTimeConstant = 0.35;
     freqData = new Uint8Array(analyser.frequencyBinCount);
     timeData = new Uint8Array(analyser.fftSize);
-    analyser.connect(audioCtx.destination);
+    // Streaming, the analyser hears your voice: it mustn't play back out
+    // of the speakers, but it still needs a path to the output to run.
+    if (STREAM) {
+      const mute = audioCtx.createGain();
+      mute.gain.value = 0;
+      analyser.connect(mute).connect(audioCtx.destination);
+    } else {
+      analyser.connect(audioCtx.destination);
+    }
     if (RECORD) {
       recordTap = audioCtx.createMediaStreamDestination();
       analyser.connect(recordTap);
@@ -755,6 +769,7 @@ async function speak(base64, onStart) {
 
 const DB_FLOOR = -46;
 const DB_CEIL = -14;
+let dbFloor = DB_FLOOR;   // stream.js moves it: how loud before her lips move
 
 const BANDS = { f1: [250, 900], f2: [900, 2500], sib: [4000, 9000] };
 let bandBins = null;
@@ -787,7 +802,7 @@ function updateMouth(dt) {
 
   for (const v of VISEMES) visemeTarget[v] = 0;
 
-  if (playing > 0 && analyser) {
+  if ((playing > 0 || micLive) && analyser) {
     if (!bandBins) resolveBands();
 
     analyser.getByteTimeDomainData(timeData);
@@ -799,7 +814,7 @@ function updateMouth(dt) {
     const rms = Math.sqrt(sum / timeData.length);
     const db = 20 * Math.log10(rms + 1e-6);
 
-    open = clamp01((db - DB_FLOOR) / (DB_CEIL - DB_FLOOR));
+    open = clamp01((db - dbFloor) / (DB_CEIL - dbFloor));
 
     open = Math.pow(open, 1.35) * 0.92;
     if (open < 0.05) open = 0;
@@ -1698,6 +1713,7 @@ function tick(now) {
     updateBlink(dt);
     updateMood(dt);
     updateHair(t);
+    tracker?.apply(vrm, dt, { lookTarget });
 
     vrm.update(dt);
 
@@ -2887,7 +2903,7 @@ if (new URLSearchParams(location.search).has('debug')) {
 
 // Space starts and stops listening, like the mic button, unless you're typing.
 document.addEventListener('keydown', (e) => {
-  if (RECORD) return;
+  if (RECORD || STREAM) return;
   if (e.code !== 'Space' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
   const tag = document.activeElement?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
@@ -3282,6 +3298,28 @@ if (EMBEDDED) {
       CLIP_W = width; CLIP_H = height; recordWidth = across;
       resize();
     },
+  }));
+} else if (STREAM) {
+  bargeEnabled = false;
+  wakeOn = false;
+  import('./stream.js').then((m) => m.start({
+    ensureAudio,
+    // Your voice into her lips, never out of the speakers.
+    listen(stream) {
+      const ctx = ensureAudio();
+      const src = ctx.createMediaStreamSource(stream);
+      src.connect(analyser);
+      micLive = true;
+      return () => { try { src.disconnect(); } catch {} micLive = false; };
+    },
+    level: () => mouthOpen,
+    setFloor: (db) => { dbFloor = db; },
+    act: (action) => startAction({ action }),
+    setPointSide: (side) => { pointSide = side === 'L' ? 'L' : 'R'; },
+    THREE,
+    setTracker: (t) => { tracker = t; },
+    // How many metres across her window shows: wider, and your waves fit.
+    setFraming: (across) => { recordWidth = across; resize(); },
   }));
 } else {
   pollForBridge();

@@ -16,7 +16,9 @@ from urllib.parse import urlparse
 
 from process.config import load_config, setting
 from process.memory import store as memory
+from process.tools import apple_tv
 from process.tools import calendar_source
+from process.tools import home
 from process.tools import desk
 from process.tools import lab_health
 from process.tools import lists
@@ -227,6 +229,10 @@ SPECS += [(name, fn, lambda: lab_health.enabled() and _allowed("lab_health"), sp
 lab_health.start(_announce)
 
 SPECS += [(name, fn, _workspace_allowed, spec) for name, fn, spec in workspace.SPECS]
+SPECS += [(name, fn, lambda: apple_tv.enabled() and _allowed("apple_tv"), spec)
+          for name, fn, spec in apple_tv.SPECS]
+SPECS += [(name, fn, lambda: home.enabled() and _allowed("home"), spec)
+          for name, fn, spec in home.SPECS]
 
 
 def _mac_allowed():

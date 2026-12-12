@@ -31,6 +31,8 @@ fi
 echo "==> Rebuilding the renderer vendor bundle"
 ( cd app && npx esbuild src/vendor-entry.js --bundle --format=esm \
     --outfile=renderer/vendor/vrm-bundle.js --log-level=warning )
+echo "==> Webcam tracking for Stream mode (MediaPipe)"
+./scripts/fetch-tracking.sh
 
 mkdir -p "$CACHE"
 if [ ! -s "$CACHE/$PY_ASSET" ]; then

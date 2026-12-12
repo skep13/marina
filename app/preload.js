@@ -25,4 +25,6 @@ contextBridge.exposeInMainWorld('marina', {
   wakeChanged: (on) => ipcRenderer.send('wake-changed', on),
   saveClip: (buffer, ext) => ipcRenderer.invoke('record:save', buffer, ext),
   recordMode: (on) => ipcRenderer.send('record-mode', on),
+  streamMode: (on) => ipcRenderer.send('stream-mode', on),
+  onStreamAction: (cb) => ipcRenderer.on('stream-action', (_e, action) => cb(action)),
 });

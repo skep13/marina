@@ -135,7 +135,66 @@ def rehearse(messages):
                      for m in chat[:-1]])).strip()
 
 
+def _voice_reply(messages):
+    """Her spoken answer to a conversation from a speaker, or None when the
+    last message isn't theirs."""
+    stream, user_text, _before = _her({"messages": messages}, voice=True)
+    if stream is None:
+        return None
+    print(f"[speaker] you: {user_text[:120]}", flush=True)
+    reply = "".join(stream).strip()
+    _remember(user_text, reply)
+    spoken = split_reply(reply)["speech"].strip()
+    print(f"[speaker] marina: {spoken[:120]}", flush=True)
+    return spoken
+
+
+def mount_ollama(app):
+    """The same voice as marina-voice, behind the routes Ollama answers, so
+    Home Assistant's Ollama integration can use her as its voice assistant's
+    brain. Its URL is http://<bridge>/ollama, with the API key."""
+    now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    details = {"format": "gguf", "family": "marina", "families": ["marina"],
+               "parameter_size": "", "quantization_level": ""}
+
+    @app.get("/ollama/api/version")
+    def ollama_version():
+        return {"version": "0.9.0"}
+
+    @app.get("/ollama/api/tags")
+    def ollama_tags():
+        return {"models": [{"name": "marina", "model": "marina", "modified_at": now,
+                            "size": 0, "digest": "marina", "details": details}]}
+
+    @app.post("/ollama/api/show")
+    def ollama_show(body: dict = Body(default={})):
+        return {"modelfile": "", "parameters": "", "template": "", "details": details,
+                "model_info": {}, "capabilities": ["completion"], "modified_at": now}
+
+    # Not async: her reply loop blocks, so this runs on the thread pool.
+    @app.post("/ollama/api/chat")
+    def ollama_chat(body: dict = Body(...)):
+        messages = [{"role": m.get("role"), "content": _text(m.get("content"))}
+                    for m in body.get("messages") or [] if isinstance(m, dict)]
+        spoken = _voice_reply(messages)
+        if spoken is None:
+            return JSONResponse({"error": "The last message has to be from the user."},
+                                status_code=400)
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        said = {"model": "marina", "created_at": stamp, "done": False,
+                "message": {"role": "assistant", "content": spoken}}
+        done = {"model": "marina", "created_at": stamp, "done": True, "done_reason": "stop",
+                "message": {"role": "assistant", "content": ""},
+                "total_duration": 0, "eval_count": len(spoken.split())}
+        if body.get("stream", True):
+            lines = [json.dumps(said) + "\n", json.dumps(done) + "\n"]
+            return StreamingResponse(iter(lines), media_type="application/x-ndjson")
+        return JSONResponse({**done, "message": said["message"]})
+
+
 def mount(app):
+    mount_ollama(app)
+
     @app.get("/v1/models")
     def models():
         now = int(time.time())

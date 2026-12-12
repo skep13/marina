@@ -1586,7 +1586,7 @@ async def shared_guard(request, call_next):
 
             ok = (has(WEB_TOKEN)
                   or (path.startswith("/shared/") and has(shared.SERVE_TOKEN))
-                  or (path.startswith("/v1/") and openai_api.enabled()
+                  or (path.startswith(("/v1/", "/ollama/")) and openai_api.enabled()
                       and has(openai_api.KEY)))
             if not ok:
                 return JSONResponse({"error": "forbidden"}, status_code=403)

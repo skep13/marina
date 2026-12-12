@@ -56,6 +56,8 @@ echo "==> Installing desktop app dependencies"
 echo "==> Building the renderer vendor bundle (three.js + three-vrm)"
 ( cd app && npx esbuild src/vendor-entry.js --bundle --format=esm \
     --outfile=renderer/vendor/vrm-bundle.js --log-level=warning )
+echo "==> Webcam tracking for Stream mode (MediaPipe)"
+./scripts/fetch-tracking.sh
 
 cat <<'DONE'
 

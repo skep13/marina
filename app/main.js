@@ -356,6 +356,7 @@ const recordMode = () => !!recorder && !recorder.isDestroyed();
 function setRecordMode(on) {
   if (on) {
     if (recordMode()) { recorder.show(); recorder.focus(); return; }
+    if (streamMode()) streamer.close();
     if (stage) setStage(false);
     beforeRecord = { openers: openersOn, wake: wakeOn, visible: !!win?.isVisible() };
     win?.webContents.send('set-openers', false);
@@ -411,6 +412,83 @@ function openRecorder() {
   recorder.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { record: '' } });
   recorder.on('page-title-updated', (e) => e.preventDefault());   // stays "Record mode"
   recorder.on('closed', () => { recorder = null; leftRecordMode(); });
+}
+
+// Stream mode: her window for OBS (renderer/stream.js). Your voice, already
+// changed into hers, moves her lips; ⌃⌥1 … ⌃⌥0 play her actions from any app.
+// Like record mode, her desktop window hides and keeps quiet meanwhile.
+let streamer = null;
+let beforeStream = null;   // { openers, wake, visible } to restore
+const streamMode = () => !!streamer && !streamer.isDestroyed();
+
+// Keep in step with ACTIONS in renderer/stream.js.
+const STREAM_ACTIONS = [
+  ['1', 'waves'], ['2', 'laughs'], ['3', 'nods'], ['4', 'points at it'], ['5', 'claps'],
+  ['6', 'thinks'], ['7', 'facepalms'], ['8', 'gasps in surprise'], ['9', 'gives a peace sign'], ['0', 'shrugs'],
+];
+
+function setStreamMode(on) {
+  if (on) {
+    if (streamMode()) { streamer.show(); streamer.focus(); return; }
+    if (recordMode()) recorder.close();
+    if (stage) setStage(false);
+    beforeStream = { openers: openersOn, wake: wakeOn, visible: !!win?.isVisible() };
+    win?.webContents.send('set-openers', false);
+    win?.webContents.send('set-wake', false);
+    win?.hide();
+    openStreamer();
+    for (const [key, action] of STREAM_ACTIONS) {
+      try {
+        globalShortcut.register(`Control+Alt+${key}`, () => {
+          if (streamMode()) streamer.webContents.send('stream-action', action);
+        });
+      } catch {}
+    }
+  } else if (streamMode()) {
+    streamer.close();   // 'closed' restores the rest
+  }
+  refreshTray?.();
+}
+
+function leftStreamMode() {
+  for (const [key] of STREAM_ACTIONS) {
+    try { globalShortcut.unregister(`Control+Alt+${key}`); } catch {}
+  }
+  const was = beforeStream;
+  beforeStream = null;
+  if (!was || !win || win.isDestroyed()) return;
+  openersOn = was.openers;
+  wakeOn = was.wake;
+  win.webContents.send('set-openers', was.openers);
+  win.webContents.send('set-wake', was.wake);
+  if (was.visible) win.show();
+  refreshTray?.();
+}
+
+ipcMain.on('stream-mode', (_e, on) => setStreamMode(on === undefined ? !streamMode() : !!on));
+
+function openStreamer() {
+  if (streamMode()) { streamer.show(); streamer.focus(); return; }
+  const { workArea } = screen.getPrimaryDisplay();
+  const height = Math.min(900, workArea.height - 40);
+  streamer = new BrowserWindow({
+    width: Math.round(height * 0.75),
+    height,
+    minWidth: 320,
+    minHeight: 400,
+    title: 'Marina (stream)',
+    backgroundColor: '#00b140',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      // OBS captures it while your editor is in front.
+      backgroundThrottling: false,
+    },
+  });
+  streamer.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: { stream: '' } });
+  streamer.on('page-title-updated', (e) => e.preventDefault());   // OBS finds it by this title
+  streamer.on('closed', () => { streamer = null; leftStreamMode(); });
 }
 
 ipcMain.handle('record:save', async (e, buffer, ext) => {
@@ -641,6 +719,13 @@ function buildTray() {
         click: (item) => setRecordMode(item.checked),
       },
       {
+        label: 'Stream mode',
+        type: 'checkbox',
+        checked: streamMode(),
+        accelerator: 'Command+Shift+L',
+        click: (item) => setStreamMode(item.checked),
+      },
+      {
         label: screenPowerLabel(screenPower),
         submenu: [
           { label: 'Type to her screen…', click: () => openScreenChat() },
@@ -704,6 +789,7 @@ app.whenReady().then(() => {
   });
   globalShortcut.register('CommandOrControl+Shift+F', () => setStage(!stage));
   globalShortcut.register('CommandOrControl+Shift+R', () => setRecordMode(!recordMode()));
+  globalShortcut.register('CommandOrControl+Shift+L', () => setStreamMode(!streamMode()));
   globalShortcut.register('CommandOrControl+Shift+C', () => {
     win?.show();
     win?.webContents.send('toggle-call');

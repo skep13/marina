@@ -1,0 +1,56 @@
+/* Stream mode (stream.js): her window for OBS. Only loaded with ?stream. */
+
+html.stream, html.stream body { user-select: none; }
+html.stream #drag-strip, html.stream #chrome, html.stream #picker, html.stream #bubble,
+html.stream #heard, html.stream #ask, html.stream #bar, html.stream #call,
+html.stream #status, html.stream #btn-record { display: none !important; }
+
+#st-panel {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  width: 280px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(20, 22, 28, 0.94);
+  border: 1px solid #2e3340;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--text, #e8e8ee);
+  font: 13px/1.4 -apple-system, sans-serif;
+  user-select: auto;
+  transition: opacity 0.2s;
+}
+#st-panel.st-hidden { opacity: 0; pointer-events: none; }
+
+.st-head { display: flex; align-items: center; justify-content: space-between; }
+.st-row { display: flex; flex-direction: column; gap: 4px; }
+.st-row > span, .st-sub { color: var(--muted, #9aa0ad); font-size: 12px; }
+.st-sub.ok { color: var(--ok, #5ad38c); }
+.st-sub.bad { color: var(--danger, #ff6b6b); }
+.st-hint { margin-top: 4px; }
+
+#st select, #st button {
+  font: inherit;
+  color: inherit;
+  background: #1e2129;
+  border: 1px solid #2e3340;
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+#st button { cursor: pointer; }
+#st button:hover { background: #272b35; }
+#st input[type="range"] { width: 100%; }
+
+.st-meter { height: 6px; border-radius: 3px; background: #1e2129; overflow: hidden; }
+#st-level { height: 100%; width: 0; background: #ff8095; transition: width 0.05s linear; }
+
+#st-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+#st #st-actions button { padding: 3px 9px; font-size: 12px; border-radius: 99px; }
+
+.st-check { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+#st-cam-row[hidden] { display: none; }

@@ -60,3 +60,7 @@ app/models/*.bak
 voice-preview/
 
 # LoRA data built from real chats with her: private
+
+# local runtime state and config backups
+state.json
+character_config.yaml.bak-*
