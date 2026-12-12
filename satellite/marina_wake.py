@@ -95,11 +95,11 @@ class HomeAssistant:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
 
-    def _ask(self, text, agent):
+    def _ask(self, text, agent, timeout=60):
         body = {"text": text, "language": "en", "agent_id": agent}
         if self.device_id:
             body["device_id"] = self.device_id   # so "the lights" means this room's
-        resp = self._call("POST", "/api/conversation/process", body).get("response") or {}
+        resp = self._call("POST", "/api/conversation/process", body, timeout=timeout).get("response") or {}
         said = ((resp.get("speech") or {}).get("plain") or {}).get("speech") or ""
         return resp.get("response_type"), said
 
@@ -114,12 +114,27 @@ class HomeAssistant:
                     self.device_id = r.read().decode().strip() or ""
             except Exception:
                 self.device_id = ""
-        kind, said = self._ask(text, "conversation.home_assistant")
+        kind, said = self._ask(text, "conversation.home_assistant", timeout=15)
         if kind == "error":
-            kind, said = self._ask(text, self.agent)
+            # Not a device command HA knows: ask Marina, but don't wait forever.
+            self._say("One sec.")
+            try:
+                kind, said = self._ask(text, self.agent, timeout=60)
+            except Exception as e:
+                LOG.warning("Marina did not answer: %s", e)
+                said = "Sorry, I couldn't get an answer just now."
         if said:
-            self._call("POST", "/api/services/assist_satellite/announce",
-                       {"entity_id": self.satellite, "message": said, "preannounce": False})
+            self._say(said)
+
+    def _say(self, words):
+        self._call("POST", "/api/services/assist_satellite/announce",
+                   {"entity_id": self.satellite, "message": words, "preannounce": False}, timeout=60)
+
+    def handle_safely(self, text):
+        try:
+            self.handle(text)
+        except Exception as e:  # never let one command take the ears down
+            LOG.warning("command failed: %s", e)
 
 
 class Ears:
@@ -217,8 +232,10 @@ class Handler(AsyncEventHandler):
                 if command:
                     # Said in one breath: the satellite would miss it, so
                     # Home Assistant gets the words directly.
+                    # Handled on the side: she keeps listening while it runs,
+                    # even if Marina takes a while to answer.
                     LOG.info("heard her name with a command")
-                    await asyncio.get_running_loop().run_in_executor(None, self.ha.handle, command)
+                    asyncio.get_running_loop().run_in_executor(None, self.ha.handle_safely, command)
                 else:
                     LOG.info("heard her name")
                     await self.write_event(Detection(name=MODEL_NAME).event())
