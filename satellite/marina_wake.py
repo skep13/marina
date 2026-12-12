@@ -49,7 +49,17 @@ MIN_BURST_MS = 250
 # Her name, and the ways Whisper tends to spell it when it mishears.
 SHOW_HEARD = False
 # marina, marana, marena, merina, mareena, marinna, mariner; not "marine" or "Maria".
-NAME = re.compile(r"\bm[ae]r+[aeiy]+n+(?:ah?|er)\b", re.IGNORECASE)
+# Her name and the ways Whisper mishears it: Marina, Marana, Merina, Moreena, Murina, Mari-na,
+# Mary Na, Marinah, Mariner, Marino, Ma rina, Mreena... but not marine, Maria, Mary, Marie,
+# Maureen, Marianne, Marion, Corina, Lorena, marinade or mariners.
+NAME = re.compile(
+    r"\b(?:"
+    r"m[aeiouy]h?[\s'-]?r+[aeiouy]+[\s'-]?n+(?:a+h?|er|ah)"
+    r"|m[ae]r+[iey]+[\s-]?nn?[ao]"
+    r"|ma\s+r[ie]+n[ae]r?|mr[ie]+n+a"
+    r")\b",
+    re.IGNORECASE,
+)
 PROMPT = "Marina."
 
 ATTRIBUTION = Attribution(name="Marina", url="https://github.com/skep13/marina")
