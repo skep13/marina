@@ -498,8 +498,8 @@ export class Stance {
       // clear of her jumper; held up, her arms come out from her sides.
       const ideal = shoulder.clone()
         .addScaledVector(down, hd.len * (seated ? 0.9 : held ? 0.84 : ARM_REACH))
-        .addScaledVector(out, (held ? 0.15 : seated ? 0.13 : 0.035) * k)
-        .addScaledVector(fwd, (seated ? 0.03 : held ? 0.06 : 0.035) * k);
+        .addScaledVector(out, (held ? 0.15 : seated ? 0.13 : 0.115) * k)
+        .addScaledVector(fwd, (seated ? 0.03 : held ? 0.06 : 0.045) * k);
       // Clear of her hips and skirt to begin with, so collide.js has
       // nothing to fight while she just stands.
       if (this.clear) {
@@ -515,12 +515,13 @@ export class Stance {
       const pole = shoulder.clone().addScaledVector(fwd, -0.4).addScaledVector(out, 0.22).addScaledVector(down, 0.2);
       solveArm(this, up, lo, hand, hd.target, pole, free);
 
-      // Palm to her thigh, fingers down and a little forward.
+      // Palm towards her thigh, fingers down, a little forward and out, so
+      // they rest beside her skirt rather than in it.
       const seated2 = this.posture === 'sit';
       // Seated, fingers forward and over the edge, palm on it.
       const fing = seated2
         ? fwd.clone().multiplyScalar(0.8).addScaledVector(down, 0.45).addScaledVector(out, 0.2).normalize()
-        : down.clone().multiplyScalar(0.96).addScaledVector(fwd, 0.22).addScaledVector(out, 0.05).normalize();
+        : down.clone().multiplyScalar(0.96).addScaledVector(fwd, 0.22).addScaledVector(out, 0.14).normalize();
       const palm = seated2 ? down.clone() : out.clone().negate();
       palm.addScaledVector(fing, -palm.dot(fing)).normalize();
       const want = new T.Matrix4().makeBasis(fing, palm, new T.Vector3().crossVectors(fing, palm));
