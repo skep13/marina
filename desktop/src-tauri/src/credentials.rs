@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::sync::{Mutex, OnceLock};
 
-const SERVICE: &str = "com.skep13.marina";
+const SERVICE: &str = crate::APP_ID;
 const KEY_MISSING: i32 = -25300;
 const INTERACTION_REQUIRED: i32 = -25308;
 

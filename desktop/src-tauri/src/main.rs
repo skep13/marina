@@ -20,7 +20,17 @@ const HERMES: &str = "http://127.0.0.1:8642";
 // Guest traffic goes through a user-established local tunnel. Never send
 // either bearer token to a browser or console address supplied by a page.
 const GUEST: &str = "http://127.0.0.1:18642";
-const VOICE: &str = "http://192.168.1.15:8765";
+// Another build of this app (desktop/build-mac.sh with APP_VARIANT) can be
+// a different character: its own bridge for voice, and its own identifier
+// for Keychain items and settings.
+const VOICE: &str = match option_env!("APP_VOICE_URL") {
+    Some(url) => url,
+    None => "http://192.168.1.15:8765",
+};
+pub const APP_ID: &str = match option_env!("APP_ID") {
+    Some(id) => id,
+    None => "com.skep13.marina",
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,7 +104,9 @@ fn model_overrides() -> std::collections::HashMap<String, Route> {
         return Default::default();
     };
     let path = std::path::Path::new(&home)
-        .join("Library/Application Support/com.skep13.marina/models.json");
+        .join("Library/Application Support")
+        .join(APP_ID)
+        .join("models.json");
     let Ok(text) = std::fs::read_to_string(path) else {
         return Default::default();
     };

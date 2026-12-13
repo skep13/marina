@@ -8,7 +8,11 @@ const chatKey = id => guest ? 'guest:' + id : id;
 const read = (resource, options = {}) => invoke('read_hermes', { resource, guest, ...options });
 const list = (payload, key) => Array.isArray(payload) ? payload : (payload?.[key] ?? []);
 const status = (text) => { $('activity').textContent = text; $('activity').title = text; };
-const freshId = () => 'marina-' + crypto.randomUUID();
+const APP = { name: 'Marina', sessions: 'marina-', ...window.APP };
+const freshId = () => APP.sessions + crypto.randomUUID();
+// Another build of the app keeps its own chats ("app-" prefix); Marina
+// shows the rest, as before.
+const ownChat = (id) => (APP.sessions.startsWith('app-') ? id.startsWith(APP.sessions) : !id.startsWith('app-'));
 const label = (chat) => withoutContext(String(chat.title || chat.display_title || chat.first_message || 'Untitled chat'));
 const modelNames = {
   gemma: 'Gemma',
@@ -92,7 +96,7 @@ function showMascotOut(out) {
   frame.hidden = out;
   if (out) {
     frame.removeAttribute('src');       // stop drawing her twice
-    label.textContent = `${document.title} is on your desktop. Drag her back here to bring her home.`;
+    label.textContent = `${APP.name} is on your desktop. Drag her back here to bring her home.`;
     label.hidden = false;
   } else if (avatarMode) {
     label.textContent = 'Loading her avatar…';
@@ -163,7 +167,7 @@ window.addEventListener('message', event => {
   } else if (data.type === 'ready') {
     label.hidden = true;
   } else if (data.type === 'error') {
-    label.textContent = data.message || 'Marina’s avatar could not load.';
+    label.textContent = data.message || `${APP.name}’s avatar could not load.`;
     label.hidden = false;
   }
 });
@@ -540,7 +544,7 @@ function addMessage(role, text, failed = false, files = []) {
   const message = document.createElement('article');
   message.className = 'message ' + role + (failed ? ' failed' : '');
   const name = document.createElement('strong');
-  name.textContent = role === 'user' ? 'You' : failed ? 'Hermes' : 'Marina';
+  name.textContent = role === 'user' ? 'You' : failed ? 'Hermes' : APP.name;
   const body = document.createElement('div');
   body.className = 'message-body';
   if (text && role === 'assistant' && !failed) formatReply(body, text);
@@ -662,7 +666,7 @@ async function loadSessions(reset = false) {
   const response = await read('sessions', { offset });
   if (target !== guest) return;
   const page = list(response, 'sessions').map((entry) => ({ ...entry, id: entry.id ?? entry.session_id }))
-    .filter((entry) => /^[A-Za-z0-9_-]{1,128}$/.test(entry.id || ''));
+    .filter((entry) => /^[A-Za-z0-9_-]{1,128}$/.test(entry.id || '') && ownChat(entry.id));
   const byId = new Map((reset ? [] : sessions).map((entry) => [entry.id, entry]));
   for (const entry of page) byId.set(entry.id, entry);
   sessions = [...byId.values()];
@@ -704,7 +708,7 @@ async function speak(text, run) {
       await avatar.begin();
     } catch {
       avatar = null;
-      if (run === voiceRun) status(mascotOut ? 'Click Marina once on the desktop so her voice plays there · playing it here' : 'Avatar audio unavailable · playing voice normally');
+      if (run === voiceRun) status(mascotOut ? `Click ${APP.name} once on the desktop so her voice plays there · playing it here` : 'Avatar audio unavailable · playing voice normally');
     }
   }
   const events = new Channel();
@@ -770,7 +774,7 @@ $('composer').addEventListener('submit', async (event) => {
   attachments = [];
   drawAttachments();
   setBusy(true);
-  activity('Marina is responding…');
+  activity(`${APP.name} is responding…`);
   scrollEnd();
   let failed = '';
   let done = false;

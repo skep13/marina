@@ -1,15 +1,26 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Marina by default. APP_VARIANT=/path/to/folder builds another character
+# from the same app: the folder (kept outside Git) has app.env (APP_NAME,
+# APP_ID, APP_VOICE_URL, APP_ICON), app-config.js and model.vrm.
+APP_NAME=Marina APP_ID=com.skep13.marina APP_ICON=app/build/icon.icns
+target=desktop/src-tauri/target
+if [[ -n "${APP_VARIANT:-}" ]]; then
+  source "$APP_VARIANT/app.env"
+  export APP_ID APP_VOICE_URL
+  export TAURI_CONFIG="{\"productName\": \"$APP_NAME\", \"identifier\": \"$APP_ID\", \"app\": {\"windows\": [{\"label\": \"main\", \"title\": \"$APP_NAME\", \"width\": 1210, \"height\": 820, \"minWidth\": 650, \"minHeight\": 520, \"dragDropEnabled\": false}]}}"
+  target="$APP_VARIANT/target"
+fi
 desktop/build-frontend.sh
-cargo build --locked --release --features custom-protocol --manifest-path desktop/src-tauri/Cargo.toml
+CARGO_TARGET_DIR="$target" cargo build --locked --release --features custom-protocol --manifest-path desktop/src-tauri/Cargo.toml
 mkdir -p dist
 stage="$(mktemp -d /tmp/marina-macos.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
-bundle="$stage/Marina.app"
+bundle="$stage/$APP_NAME.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources" "$bundle/Contents/Helpers"
-cp desktop/src-tauri/target/release/marina-desktop "$bundle/Contents/MacOS/"
-cp app/build/icon.icns "$bundle/Contents/Resources/Marina.icns"
+cp "$target/release/marina-desktop" "$bundle/Contents/MacOS/"
+cp "$APP_ICON" "$bundle/Contents/Resources/$APP_NAME.icns"
 cp desktop/{sign-in.sh,open-login.py} "$bundle/Contents/Resources/"
 for provider in claude chatgpt github; do
   launcher="$bundle/Contents/Resources/$provider.command"
@@ -30,28 +41,31 @@ else
 fi
 codesign --force --sign "$identity" "$bundle/Contents/Helpers/marina-document-text"
 codesign --force --sign "$identity" "$bundle/Contents/Helpers/marina-windows"
-cat > "$bundle/Contents/Info.plist" <<'PLIST'
+cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleDisplayName</key><string>Marina</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
   <key>CFBundleExecutable</key><string>marina-desktop</string>
-  <key>CFBundleIconFile</key><string>Marina.icns</string>
-  <key>CFBundleIdentifier</key><string>com.skep13.marina</string>
+  <key>CFBundleIconFile</key><string>$APP_NAME.icns</string>
+  <key>CFBundleIdentifier</key><string>$APP_ID</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>Marina</string>
+  <key>CFBundleName</key><string>$APP_NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.9.0</string>
   <key>CFBundleVersion</key><string>1.9.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSMicrophoneUsageDescription</key><string>Marina uses the microphone when you choose Push to talk.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Marina connects to your home voice server and workspace consoles.</string>
+  <key>NSMicrophoneUsageDescription</key><string>$APP_NAME uses the microphone when you choose Push to talk.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>$APP_NAME connects to your home voice server and workspace consoles.</string>
 </dict></plist>
 PLIST
 codesign --force --sign "$identity" "$bundle"
 codesign --verify --strict "$bundle"
-ditto -c -k --norsrc --keepParent "$bundle" "$stage/Marina-macOS.zip"
-mv -f "$stage/Marina-macOS.zip" dist/Marina-macOS.zip
-printf 'Built %s\n' 'dist/Marina-macOS.zip'
+ditto -c -k --norsrc --keepParent "$bundle" "$stage/$APP_NAME-macOS.zip"
+out="${APP_VARIANT:+$APP_VARIANT/dist}"
+out="${out:-dist}"
+mkdir -p "$out"
+mv -f "$stage/$APP_NAME-macOS.zip" "$out/$APP_NAME-macOS.zip"
+printf 'Built %s\n' "$out/$APP_NAME-macOS.zip"
