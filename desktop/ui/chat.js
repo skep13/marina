@@ -43,6 +43,11 @@ let loadingChat = false;
 let panel = 'activity';
 let voiceRun = 0;
 let voice = localStorage.getItem('marina.voice') === 'on';
+let transcribing = false;
+let recorder = null;
+let microphoneStream = null;
+let avatarMode = false;
+let avatarRestorePanel = false;
 let audio;
 let speechSources = [];
 let attachments = [];
@@ -51,6 +56,48 @@ const folders = stored('marina.folders', {});
 const chatFolders = stored('marina.chatFolders', {});
 const closedFolders = new Set(stored('marina.closedFolders', []));
 const recent = [];
+
+function avatarApi() {
+  return $('avatar-frame').contentWindow?.marinaAvatar || null;
+}
+
+function unlockAvatarAudio() {
+  try { avatarApi()?.unlock?.()?.catch?.(() => {}); } catch {}
+}
+
+function setAvatarMode(value, { restore = true } = {}) {
+  value = Boolean(value);
+  if (value === avatarMode) return;
+  avatarMode = value;
+  $('avatar-mode').setAttribute('aria-pressed', String(value));
+  $('layout').classList.toggle('avatar-mode', value);
+  $('avatar-panel').hidden = !value;
+  localStorage.setItem('marina.avatarMode', value ? 'on' : 'off');
+  if (value) {
+    avatarRestorePanel = !$('inspector').hidden;
+    if (avatarRestorePanel) hidePanel();
+    const frame = $('avatar-frame');
+    if (!frame.hasAttribute('src')) frame.src = frame.dataset.src;
+    requestAnimationFrame(() => frame.contentWindow?.dispatchEvent(new Event('resize')));
+    if (voice) unlockAvatarAudio();
+  } else {
+    if (restore && avatarRestorePanel) showPanel(panel);
+    avatarRestorePanel = false;
+  }
+}
+
+window.addEventListener('message', event => {
+  const frame = $('avatar-frame');
+  const data = event.data;
+  if (event.source !== frame.contentWindow || data?.channel !== 'marina-avatar') return;
+  const label = $('avatar-status');
+  if (data.type === 'ready') {
+    label.hidden = true;
+  } else if (data.type === 'error') {
+    label.textContent = data.message || 'Marina’s avatar could not load.';
+    label.hidden = false;
+  }
+});
 
 function addList(id, values, empty) {
   $(id).replaceChildren(...(values.length ? values : [empty]).map((value) => {
@@ -69,10 +116,11 @@ function activity(text) {
 }
 
 function updateComposer() {
-  $('send').disabled = busy || reading || loadingChat;
+  $('send').disabled = busy || reading || loadingChat || transcribing;
   $('send').setAttribute('aria-label', busy ? 'Sending message' : 'Send message');
   $('send').classList.toggle('sending', busy || reading);
   $('attach').disabled = busy || reading;
+  $('listen').disabled = busy || reading || loadingChat || transcribing;
   if (busy || reading) toggleUploads(false);
 }
 
@@ -89,6 +137,7 @@ function stopSpeech() {
     try { source.stop(); } catch {}
   }
   speechSources = [];
+  avatarApi()?.stop?.();
 }
 
 function setVoice(value) {
@@ -102,6 +151,73 @@ function openAudio() {
   audio ||= new AudioContext();
   audio.resume().catch(() => {});
 }
+
+async function toggleMicrophone() {
+  if (recorder?.state === 'recording') {
+    recorder.stop();
+    return;
+  }
+  if (transcribing || busy || reading || loadingChat) return;
+  if (!connected) { await showSettings(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    status('Microphone recording is unavailable in this webview.');
+    return;
+  }
+  try {
+    microphoneStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const mimeType = mimeTypes.find(type => MediaRecorder.isTypeSupported(type));
+    recorder = new MediaRecorder(microphoneStream, mimeType ? { mimeType } : {});
+    const activeRecorder = recorder;
+    const parts = [];
+    activeRecorder.ondataavailable = event => { if (event.data?.size) parts.push(event.data); };
+    activeRecorder.onstop = async () => {
+      microphoneStream?.getTracks().forEach(track => track.stop());
+      microphoneStream = null;
+      recorder = null;
+      $('listen').classList.remove('recording');
+      $('listen').setAttribute('aria-pressed', 'false');
+      transcribing = true;
+      updateComposer();
+      try {
+        const blob = new Blob(parts, { type: activeRecorder.mimeType || mimeType || 'audio/webm' });
+        if (!blob.size) throw new Error('The recording was empty.');
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onerror = () => reject(new Error('Could not read the recording.'));
+          reader.onload = () => resolve(reader.result);
+          reader.readAsDataURL(blob);
+        });
+        const type = activeRecorder.mimeType || mimeType || '';
+        const extension = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+        const transcript = await invoke('transcribe_voice', { audio: data, filename: `speech.${extension}` });
+        transcribing = false;
+        updateComposer();
+        $('prompt').value = transcript;
+        resizePrompt();
+        $('composer').requestSubmit();
+      } catch (error) {
+        transcribing = false;
+        updateComposer();
+        status('Could not transcribe · ' + String(error));
+      }
+    };
+    activeRecorder.start();
+    $('listen').classList.add('recording');
+    $('listen').setAttribute('aria-pressed', 'true');
+    status('Listening · click the microphone to send');
+    if (voice) {
+      openAudio();
+      if (avatarMode) unlockAvatarAudio();
+    }
+  } catch (error) {
+    microphoneStream?.getTracks().forEach(track => track.stop());
+    microphoneStream = null;
+    status('Microphone unavailable · ' + String(error));
+  }
+}
+
+window.addEventListener('pagehide', () => microphoneStream?.getTracks().forEach(track => track.stop()));
 
 // Shared across the five model routes on this host. Never promote an
 // assistant response to a durable instruction or replay a file attachment.
@@ -510,6 +626,16 @@ async function speak(text, run) {
   if (!audio || !voice || run !== voiceRun) return;
   const clean = text.replace(/```[\s\S]*?```/g, ' ').replace(/https?:\/\/\S+/g, ' ').trim();
   if (!clean) return;
+  let avatar = avatarMode ? avatarApi() : null;
+  if (avatar) {
+    try {
+      if (await avatar.unlock() !== 'running') throw new Error('Avatar audio is unavailable.');
+      await avatar.begin();
+    } catch {
+      avatar = null;
+      if (run === voiceRun) status('Avatar audio unavailable · playing voice normally');
+    }
+  }
   const events = new Channel();
   let queue = Promise.resolve();
   let nextAt = audio.currentTime;
@@ -522,6 +648,10 @@ async function speak(text, run) {
       if (chunk.type !== 'chunk' || !chunk.audio) return;
       queue = queue.then(async () => {
         if (run !== voiceRun) return;
+        if (avatar) {
+          await avatar.chunk(chunk);
+          return;
+        }
         const bytes = Uint8Array.from(atob(chunk.audio), (character) => character.charCodeAt(0));
         const buffer = await audio.decodeAudioData(bytes.buffer);
         if (run !== voiceRun) return;
@@ -543,7 +673,9 @@ async function speak(text, run) {
     await invoke('speak', { text: clean.slice(0, 1800), events });
     await queue;
     if (voiceError) throw new Error(voiceError);
+    if (avatar && run === voiceRun) await avatar.end();
   } catch (error) {
+    avatar?.stop();
     if (run === voiceRun) status('Voice unavailable · ' + String(error));
   }
 }
@@ -551,11 +683,14 @@ async function speak(text, run) {
 $('composer').addEventListener('submit', async (event) => {
   event.preventDefault();
   const message = $('prompt').value.trim();
-  if ((!message && !attachments.length) || busy || reading || loadingChat) return;
+  if ((!message && !attachments.length) || busy || reading || loadingChat || transcribing) return;
   if (!connected) { await showSettings(); return; }
   stopSpeech();
   const run = voiceRun;
-  if (voice) openAudio();
+  if (voice) {
+    openAudio();
+    if (avatarMode) unlockAvatarAudio();
+  }
   const files = attachments;
   addMessage('user', message, false, files);
   const reply = addMessage('assistant', '');
@@ -610,6 +745,7 @@ $('composer').addEventListener('submit', async (event) => {
     activity('Reply complete');
     rememberTurn(message, text, files);
     if (voice) void speak(text, run);
+    else if (avatarMode) avatarApi()?.actText?.(text);
   } catch (error) {
     if (!reply.textContent) reply.closest('.message').remove();
     addMessage('assistant', String(error), true);
@@ -743,6 +879,7 @@ if (window.ResizeObserver) new ResizeObserver(() => fitPanel()).observe(layout);
 window.addEventListener('resize', () => fitPanel());
 
 function showPanel(next) {
+  if (avatarMode) setAvatarMode(false, { restore: false });
   finishDrag();
   panel = next;
   $('layout').classList.toggle('browsing', panel !== 'activity');
@@ -853,7 +990,13 @@ $('chat-folder').onchange = () => {
   localStorage.setItem('marina.chatFolders', JSON.stringify(chatFolders));
   renderSidebar();
 };
-$('voice').onclick = () => { setVoice(!voice); if (voice) openAudio(); };
+$('voice').onclick = () => {
+  setVoice(!voice);
+  if (voice) {
+    openAudio();
+    if (avatarMode) unlockAvatarAudio();
+  }
+};
 $('models').replaceChildren(...Object.entries(modelNames).map(([id, name]) => new Option(name, id)));
 $('models').onchange = () => {
   selectedModels[chatKey(selected)] = $('models').value;
@@ -924,7 +1067,10 @@ $('prompt').onkeydown = (event) => {
     $('composer').requestSubmit();
   }
 };
+$('listen').onclick = () => void toggleMicrophone();
+$('avatar-mode').onclick = () => setAvatarMode(!avatarMode);
 $('work-mode').onclick = () => {
+  if (avatarMode) setAvatarMode(false, { restore: false });
   if ($('inspector').hidden) showPanel(panel);
   else hidePanel();
 };
@@ -1074,4 +1220,5 @@ applyModel();
 renderSidebar();
 updateEmpty();
 setVoice(voice);
+setAvatarMode(localStorage.getItem('marina.avatarMode') === 'on', { restore: false });
 connect();

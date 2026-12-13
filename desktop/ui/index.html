@@ -24,6 +24,7 @@
       <span id="guest-indicator" hidden>VM agent</span>
       <button id="retry" class="quiet" hidden>Reconnect</button>
       <select id="chat-folder" aria-label="Move chat to folder" title="Move chat to folder" hidden></select>
+      <button id="avatar-mode" class="quiet" aria-pressed="false" title="Show Marina’s avatar" aria-label="Avatar mode"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.3 3.4-7 8-7s8 2.7 8 7"/></svg><span>Avatar</span></button>
       <button id="work-mode" aria-controls="inspector" class="quiet" aria-pressed="false" title="Work mode" aria-label="Work mode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h5l3-8 4 16 2-8h4"/></svg><span>Work mode</span></button>
     </header>
     <div class="workspace panel-hidden" id="layout">
@@ -36,6 +37,7 @@
           <div id="attachments" class="attachments" hidden></div>
           <textarea id="prompt" rows="1" autofocus maxlength="32000" placeholder="Message Marina…" aria-label="Message Marina"></textarea>
           <div class="composer-tools">
+            <button id="listen" class="quiet" type="button" aria-pressed="false" title="Push to talk · click again to send" aria-label="Push to talk"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg></button>
             <input id="file-input" type="file" multiple hidden>
             <input id="folder-input" type="file" webkitdirectory multiple hidden>
             <div id="upload">
@@ -51,6 +53,10 @@
           </div>
         </form>
       </section>
+      <aside class="avatar-panel" id="avatar-panel" aria-label="Marina’s avatar" hidden>
+        <iframe id="avatar-frame" title="Marina’s animated avatar" data-src="./avatar/index.html" allow="autoplay"></iframe>
+        <p id="avatar-status" role="status">Loading Marina’s avatar…</p>
+      </aside>
       <div id="splitter" role="separator" aria-label="Work mode width" aria-controls="inspector" aria-orientation="vertical" tabindex="0" title="Drag to resize · Double-click to reset"></div>
       <aside class="inspector" id="inspector" aria-label="Workspace" hidden>
         <div class="panel-tabs" role="group" aria-label="Workspace panels">

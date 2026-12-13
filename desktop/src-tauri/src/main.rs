@@ -347,6 +347,41 @@ async fn speak(
     forward(response, events).await
 }
 
+#[tauri::command]
+async fn transcribe_voice(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    audio: String,
+    filename: String,
+) -> Result<String, String> {
+    if audio.is_empty() || audio.len() > 24_000_000 {
+        return Err("The recording is empty or too large.".into());
+    }
+    let request = if let Some(key) = store.read(Credential::Voice)? {
+        client
+            .post(format!("{VOICE}/v1/marina/transcribe"))
+            .bearer_auth(key)
+    } else {
+        client.post("http://127.0.0.1:8765/v1/marina/transcribe")
+    };
+    let response = checked(
+        request
+            .timeout(Duration::from_secs(120))
+            .json(&json!({"audio": audio, "filename": filename})),
+        "Marina voice",
+    )
+    .await?;
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| "Marina sent an invalid transcription response.".to_string())?;
+    let text = body["text"].as_str().unwrap_or("").trim();
+    if text.is_empty() {
+        return Err("Marina didn't catch that. Try again.".into());
+    }
+    Ok(text.to_owned())
+}
+
 async fn forward(response: Response, events: Channel<String>) -> Result<(), String> {
     let mut stream = response.bytes_stream();
     let mut pending = Vec::new();
@@ -593,6 +628,7 @@ fn main() {
         stream_chat,
         extract_document,
         speak,
+        transcribe_voice,
         workspace
     ];
     tauri::Builder::default()

@@ -3265,6 +3265,13 @@ if (EMBEDDED) {
       ensureAudio();
       if (audioCtx) holdMood(ev.mood, audioCtx.currentTime, dur);
     },
+    actText(text) {
+      for (const match of String(text || '').matchAll(/\*([^*\n]{2,100})\*/g)) {
+        const action = match[1].trim();
+        const plan = classifyAction(action);
+        if (plan.body !== 'gesture' || plan.face.length) startAction({ action });
+      }
+    },
   };
 } else if (RECORD) {
   bargeEnabled = false;

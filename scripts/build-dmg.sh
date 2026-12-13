@@ -4,15 +4,14 @@
 #   Marina.app            the companion (app/, built by ./build-app.sh)
 #   Forge.app             the coding agent window (skep13/forge, in ~/forge)
 #   modelctl.app          lab3 model switcher TUI (skep13/homelab, ~/homelab/modelctl)
-#   Rainy Day Café.app    the café game (skep13/games, ~/games/cozy-cafe)
 #
 # The other apps live in their own repositories now, cloned next to this one.
-# FORGE_DIR, MODELCTL_DIR and CAFE_DIR point somewhere else if they aren't.
+# FORGE_DIR and MODELCTL_DIR point somewhere else if they aren't.
 #
 # Output: dist/Marina-Suite-<date>.dmg, with an Applications shortcut to drag
 # the apps onto.
 #
-#   scripts/build-dmg.sh               rebuild Forge, modelctl and the café; reuse
+#   scripts/build-dmg.sh               rebuild Forge and modelctl; reuse
 #                                Marina.app if it's newer than its source
 #   scripts/build-dmg.sh --marina      also rebuild Marina (slow; installs it too)
 #   scripts/build-dmg.sh --no-build    package whatever is already built
@@ -36,12 +35,9 @@ done
 
 FORGE_DIR="${FORGE_DIR:-$HOME/forge}"
 MODELCTL_DIR="${MODELCTL_DIR:-$HOME/homelab/modelctl}"
-CAFE_DIR="${CAFE_DIR:-$HOME/games/cozy-cafe}"
-
 MARINA_APP="$ROOT/app/dist/mac-arm64/Marina.app"
 FORGE_APP="$HOME/Applications/Forge.app"
 MODELCTL_APP="$HOME/Applications/modelctl.app"
-CAFE_APP="$CAFE_DIR/dist/Rainy Day Café.app"
 
 if [ "$BUILD" = 1 ]; then
   stale_marina=0
@@ -60,11 +56,9 @@ if [ "$BUILD" = 1 ]; then
   "$FORGE_DIR/macos/install.sh" --build --no-dock
   echo "==> modelctl"
   "$MODELCTL_DIR/macos/install.sh" --build --no-dock
-  echo "==> Rainy Day Café"
-  "$CAFE_DIR/build-app.sh" --no-install
 fi
 
-for a in "$MARINA_APP" "$FORGE_APP" "$MODELCTL_APP" "$CAFE_APP"; do
+for a in "$MARINA_APP" "$FORGE_APP" "$MODELCTL_APP"; do
   [ -d "$a" ] || { echo "missing: $a" >&2; exit 1; }
 done
 
@@ -73,7 +67,7 @@ trap 'rm -rf "$(dirname "$STAGE")"' EXIT
 mkdir -p "$STAGE"
 
 echo "==> Staging"
-for a in "$MARINA_APP" "$FORGE_APP" "$MODELCTL_APP" "$CAFE_APP"; do
+for a in "$MARINA_APP" "$FORGE_APP" "$MODELCTL_APP"; do
   ditto "$a" "$STAGE/$(basename "$a")"
 done
 # modelctl's installer doesn't sign its bundle; an unsigned app from a disk
@@ -98,8 +92,6 @@ Forge.app             Window for the Forge coding agent. Needs ~/.forge set
                       (brew install node@24), lab3 on the network and your
                       YubiKey.
 modelctl.app          Switches the model lab3 is serving. Opens in Terminal.
-Rainy Day Café.app    The café game.
-
 These are signed ad-hoc (or with a development identity), not notarised.
 If macOS refuses to open one, right-click it and choose Open.
 EOF

@@ -186,7 +186,7 @@ over Tailscale and keep your normal internet:
 
 Then sign in to the same Tailscale account on your laptop. The box answers at
 `http://lab3` (chat), `http://lab3/v1` (keyless API) and `http://lab3/marina/`
-(Marina's bridge; the café game finds it automatically). This needs MagicDNS,
+(Marina's bridge). This needs MagicDNS,
 which Tailscale turns on by default; otherwise use the box's `100.x` address.
 
 If `phone` is set up, the same step publishes her app with calls at
