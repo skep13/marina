@@ -1,0 +1,324 @@
+"""Bigger work handed to Hermes, the agent on the Mac.
+
+Hermes runs as the macOS user `agent` and works in /Users/Shared/agent-work.
+Its API server listens on the Mac's own loopback only. The bridge reaches it
+through a reverse SSH tunnel the Mac opens into this container
+(desktop/hermes-tunnel.sh), so here it is http://127.0.0.1:18642 and nothing
+else on the network can see it.
+
+A task becomes a Hermes run (POST /v1/runs): it starts at once and keeps
+going after she replies. One watcher thread polls the runs; when one ends
+she is told, like a timer going off, and if they asked to be kept posted
+she gets the run's latest activity every so many minutes to pass on. Asked
+for out loud, all of that is said on the room speaker.
+
+Set up by `hermes:` in character_config.yaml:
+  hermes:
+    url: http://127.0.0.1:18642        # the tunnel's end
+    key_file: hermes-api-key           # in the data folder, mode 600
+"""
+import json
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+from process.config import load_config, resolve_data
+
+_cfg = load_config().get("hermes") or {}
+URL = str(_cfg.get("url") or "http://127.0.0.1:18642").rstrip("/")
+POLL_SECONDS = 30
+TERMINAL = {"completed", "failed", "cancelled", "interrupted"}
+_KEY = "hermes_runs"
+
+# Which model Hermes uses for a task. Unset: Hermes' own default (Qwen4).
+MODELS = {
+    "claude": ("claude-subscription-directsdk-experimental", "sonnet"),
+    "chatgpt": ("openai-codex", "gpt-5.4"),
+    "qwen4": ("custom:lab3", "narwhal-qwen4"),
+}
+
+on_news = None      # set by the tool registry: announce(text, speaker=...)
+
+
+def _key_path():
+    raw = str(_cfg.get("key_file") or "hermes-api-key")
+    p = Path(raw).expanduser()
+    return p if p.is_absolute() else resolve_data(raw)
+
+
+def _key():
+    try:
+        return _key_path().read_text().strip()
+    except OSError:
+        return ""
+
+
+def available():
+    return _cfg.get("enabled", True) is not False and bool(_key())
+
+
+def _call(method, path, body=None, headers=None, timeout=30):
+    req = urllib.request.Request(
+        URL + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {_key()}", "Content-Type": "application/json",
+                 **(headers or {})})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw) if raw else {}
+
+
+def _fail(e):
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code in (401, 403):
+            return "Hermes refused the key."
+        if e.code == 429:
+            return "Hermes is busy with too many runs; try again in a bit."
+        return f"Hermes answered with an error ({e.code})."
+    return ("Hermes on the Mac can't be reached. The Mac may be asleep or off, "
+            "or its tunnel to me is down.")
+
+
+# ---- the runs she has started --------------------------------------------
+
+def _runs():
+    from process import state
+    return [r for r in (state.get(_KEY, []) or []) if isinstance(r, dict)]
+
+
+def _save(runs):
+    from process import state
+    state.put(_KEY, runs[-30:])
+
+
+def _every(minutes):
+    try:
+        minutes = float(minutes or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0 if minutes <= 0 else max(5.0, min(120.0, minutes))
+
+
+BRIEF = ("\n\nWork in /Users/Shared/agent-work unless the task names another folder. "
+         "Check your work runs (tests, or running it). Don't push or deploy anything "
+         "unless the task says to. Finish with a few plain sentences: what you did, how "
+         "you checked it, and anything left for them to decide.")
+
+
+def hermes_task(task, name="", model="", update_every_minutes=0):
+    """Start a Hermes run on the Mac and keep an eye on it."""
+    task = (task or "").strip()
+    if len(task) < 10:
+        return "Give Hermes the whole task: what to do, where, and how to check it."
+    if not available():
+        return "Hermes isn't set up for me yet (no API key on this side)."
+    from process.llm_funcs import llm_scr
+    body = {"input": task + BRIEF}
+    choice = (model or "").strip().lower()
+    if choice and choice not in MODELS:
+        return f"Pick one of {', '.join(MODELS)} for the model, or leave it empty."
+    if choice:
+        body["provider"], body["model"] = MODELS[choice]
+    try:
+        out = _call("POST", "/v1/runs", body, headers={"Idempotency-Key": uuid.uuid4().hex})
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    run_id = out.get("run_id")
+    if not run_id:
+        return "Hermes didn't start the task."
+    every = _every(update_every_minutes)
+    run = {"id": run_id, "name": (name or task.splitlines()[0])[:120],
+           "model": choice or "default", "started": time.time(), "done": False,
+           "speaker": llm_scr._voice(), "every": every,
+           "next_update": time.time() + every * 60 if every else None,
+           "session": out.get("session_id"), "asked": False}
+    _save(_runs() + [run])
+    _watch()
+    print(f"[hermes] started run {run_id}: {run['name']}", flush=True)
+    updates = f" You'll get a progress update every {every:g} minutes to pass on." if every else ""
+    return (f"Hermes is on it on the Mac (run {run_id}, {run['name']}). It keeps going "
+            "after you reply and you'll be told when it's done." + updates)
+
+
+def _status(run_id):
+    return _call("GET", f"/v1/runs/{run_id}", timeout=20)
+
+
+def _latest(run, limit=6):
+    """The last few things Hermes did in this run, as plain text."""
+    session = run.get("session")
+    if not session:
+        return ""
+    try:
+        out = _call("GET", f"/api/sessions/{session}/messages?inline_images=false", timeout=20)
+    except (urllib.error.URLError, OSError, ValueError):
+        return ""
+    items = out.get("messages") if isinstance(out, dict) else out
+    lines = []
+    for m in (items or [])[-limit:]:
+        if not isinstance(m, dict):
+            continue
+        content = m.get("content")
+        if isinstance(content, list):
+            content = " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+        for call in m.get("tool_calls") or []:
+            fn = (call or {}).get("function") or {}
+            lines.append(f"[{m.get('role')}] used {fn.get('name', 'a tool')}")
+        if content:
+            lines.append(f"[{m.get('role')}] {str(content)[:300]}")
+    return "\n".join(lines)[-1500:]
+
+
+def hermes_status(run_id=""):
+    runs = _runs()
+    if run_id:
+        runs = [r for r in runs if r["id"] == run_id]
+        if not runs:
+            return f"No Hermes run {run_id}."
+    else:
+        runs = runs[-5:]
+    if not runs:
+        return "No Hermes tasks started yet."
+    lines = []
+    for r in runs:
+        try:
+            st = _status(r["id"])
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            lines.append(f"{r['id']} {r['name']}: {_fail(e)}")
+            continue
+        line = f"{r['id']} {r['name']}: {st.get('status', 'unknown')}"
+        if st.get("output"):
+            line += f"\n{str(st['output'])[-800:]}"
+        elif st.get("status") not in TERMINAL:
+            latest = _latest(r, 3)
+            line += f"\n{latest}" if latest else ""
+        lines.append(line)
+    return "\n\n".join(lines)
+
+
+def hermes_stop(run_id):
+    if not any(r["id"] == run_id for r in _runs()):
+        return f"No Hermes run {run_id}."
+    try:
+        _call("POST", f"/v1/runs/{run_id}/stop", {})
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    return f"Asked Hermes to stop run {run_id}."
+
+
+# ---- watching -------------------------------------------------------------
+
+def _tell(run, text):
+    if on_news:
+        on_news(text, speaker=bool(run.get("speaker")))
+
+
+def check_runs():
+    """Look at unfinished runs once. Returns how many are still going."""
+    from process import idle
+    runs = _runs()
+    going = [r for r in runs if not r.get("done")]
+    changed = False
+    now = time.time()
+    for r in going:
+        try:
+            st = _status(r["id"])
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                r["done"] = True
+                changed = True
+            continue
+        except (urllib.error.URLError, OSError, ValueError):
+            continue        # the Mac asleep or the tunnel down: try again later
+        status = st.get("status", "unknown")
+        took = max(1, round((now - r.get("started", now)) / 60))
+        if status in TERMINAL:
+            r["done"] = True
+            changed = True
+            print(f"[hermes] run {r['id']} {status}", flush=True)
+            _tell(r, f"The task you gave Hermes on the Mac has {status}: {r['name']}. It "
+                     f"took about {took} minute{'s' if took != 1 else ''}. What Hermes "
+                     f"said at the end:\n{str(st.get('output') or '(nothing)')[-1500:]}\n"
+                     "Tell them how it went in a sentence or two, in your own words: "
+                     "what got done, and if it failed, what failed.")
+        elif status == "waiting_for_approval" and not r.get("asked"):
+            r["asked"] = True
+            changed = True
+            _tell(r, f"Hermes is waiting for their approval before going on with: "
+                     f"{r['name']}. Tell them in one sentence to approve it in Hermes on the Mac.")
+        elif r.get("every") and now >= (r.get("next_update") or 0):
+            r["next_update"] = now + r["every"] * 60
+            changed = True
+            if not idle.in_quiet_hours():
+                _tell(r, f"The task you gave Hermes on the Mac is still going: {r['name']}, "
+                         f"about {took} minute{'s' if took != 1 else ''} in. What it has been doing lately:\n"
+                         f"{_latest(r) or '(nothing to show yet)'}\n"
+                         "Give them a short progress update, in one or two sentences, in "
+                         "your own words. Don't read out code, paths or tool names.")
+    if changed:
+        _save(runs)
+    return sum(1 for r in runs if not r.get("done"))
+
+
+_watching = False
+_lock = threading.Lock()
+
+
+def _watch():
+    global _watching
+    with _lock:
+        if _watching:
+            return
+        _watching = True
+
+    def loop():
+        global _watching
+        while True:
+            time.sleep(POLL_SECONDS)
+            try:
+                if not check_runs():
+                    with _lock:
+                        _watching = False
+                    return
+            except Exception as e:
+                print(f"[hermes] watch: {type(e).__name__}: {e}", flush=True)
+
+    threading.Thread(target=loop, daemon=True, name="hermes-runs").start()
+
+
+def start(announce):
+    """Deliver news through `announce(text, speaker=...)`; resume watching
+    runs that were still going before a restart."""
+    global on_news
+    on_news = announce
+    if any(not r.get("done") for r in _runs()):
+        _watch()
+
+
+SPECS = [
+    ("hermes_task", hermes_task, {
+        "description": "Hand a bigger job to Hermes, the agent on their Mac: coding (fix, "
+                       "build or finish something in a project), research, writing, sorting "
+                       "files. It works on its own in the background and you're told when "
+                       "it's done. Write the task in full; Hermes only knows what you tell "
+                       "it. If they want to be kept posted, set update_every_minutes.",
+        "parameters": {"type": "object", "properties": {
+            "task": {"type": "string", "description": "What to do, where, and how to check it."},
+            "name": {"type": "string", "description": "A few words for it, e.g. 'fix the login tests'."},
+            "model": {"type": "string", "enum": list(MODELS),
+                      "description": "Only if they asked for one; else leave it out."},
+            "update_every_minutes": {"type": "number", "description":
+                "How often (minutes) to give them a progress update, if they asked to be kept posted."}},
+            "required": ["task"]}}),
+    ("hermes_status", hermes_status, {
+        "description": "How the tasks you gave Hermes are going: running or finished, and "
+                       "what it said. Leave run_id empty for the recent ones.",
+        "parameters": {"type": "object", "properties": {"run_id": {"type": "string"}}}}),
+    ("hermes_stop", hermes_stop, {
+        "description": "Stop a task you gave Hermes.",
+        "parameters": {"type": "object", "properties": {"run_id": {"type": "string"}},
+                       "required": ["run_id"]}}),
+]

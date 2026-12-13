@@ -637,7 +637,8 @@ VOICE_TOOLS = {"home_control", "home_status", "play_on_tv", "stop_tv", "spotify_
                "add_to_list", "read_list", "remove_from_list", "weather",
                "web_search", "remember", "forget",
                # Long work asked for out loud: started now, reported on the speaker.
-               "projects", "forge_task", "start_job", "job_status", "stop_job"}
+               "projects", "forge_task", "start_job", "job_status", "stop_job",
+               "hermes_task", "hermes_status", "hermes_stop"}
 
 
 def voice_mode(on=True):

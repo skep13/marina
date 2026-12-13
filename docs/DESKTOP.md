@@ -263,8 +263,32 @@ announcement falls back to the usual queue.
 Set `speaker_entity` under the bridge's `home_assistant:` block to use a
 different satellite, or `speaker: false` to turn this off.
 
-Background jobs run on Marina's workspace (`workspace:` in the bridge
-config). It must be a reachable Linux machine she can SSH into.
+### Bigger jobs go to Hermes on the Mac
+
+Coding and other long tasks go to Hermes on this Mac as background runs
+(`POST /v1/runs`), through the bridge's `hermes_task` tool
+(`server/process/tools/hermes.py`). She can pick Claude, ChatGPT or Qwen4
+for a run if you ask, check on it (`hermes_status`) or stop it
+(`hermes_stop`). Progress updates and the result come back the same way as
+timers, so on the Echo when you asked out loud. If Hermes stops to ask for
+approval, she tells you to approve it on the Mac.
+
+Hermes' API stays on the Mac's loopback. The Mac keeps a reverse SSH tunnel
+into Marina's container (ct110), where it appears as `127.0.0.1:18642`.
+Set it up once from your own Terminal (it asks for your administrator
+password to copy Hermes' key to lab3):
+
+```bash
+bash desktop/link-hermes.sh
+```
+
+The tunnel is a login item (`com.skep13.marina.hermes-tunnel`, log in
+`~/Library/Logs/marina-hermes-tunnel.log`), so the Mac must be on the home
+network and logged in for jobs to start or report. Its key can only open
+that one forward.
+
+The old Linux workspace (`workspace:` in the bridge config, 192.168.1.131)
+is switched off; that PC is gone.
 
 ## Checking the homelab
 

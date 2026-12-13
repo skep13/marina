@@ -20,10 +20,10 @@
   `/v1/homelab/status` now, so the app's voice can come from lab3.
 
 **Broken or missing**
-- **Marina's workspace is gone.** The bridge's `workspace.host` is
-  192.168.1.131, the old Linux Mint PC. It doesn't answer, so background jobs
-  and Forge coding tasks can't run. Pick a new machine for her and update
-  `workspace:` in `/var/lib/marina/character_config.yaml` on lab3.
+- **Bigger jobs go to Hermes on the Mac** (2026-12-13): the bridge's
+  `hermes_task` tool starts Hermes runs over a reverse SSH tunnel into ct110.
+  **Needs Jacob once:** run `bash desktop/link-hermes.sh` (see DESKTOP.md).
+  The old workspace (192.168.1.131, the Linux Mint PC) is switched off on lab3.
 - **The media container ct118 was destroyed** on lab1 on 2026-12-13 at 11:17 GMT
   from the Proxmox console. It held atv-cast (the TV picker) and Plex, and
   there's no backup. The empty media folders are still at
