@@ -132,7 +132,7 @@ cp scripts/hermes/configure.py "$stage/hermes/"
 chmod 644 "$stage/hermes/configure.py"
 if [[ "${1:-}" != --app-only ]]; then
   hermes_cli="$(find_hermes_cli)" || { printf '%s\n' "Could not find the agent user's Hermes launcher." >&2; exit 1; }
-  cp scripts/hermes/{providers.yaml,SKILL.md,SOUL.md,MEMORY.md,USER.md,marina-home.example.json} "$stage/hermes/"
+  cp scripts/hermes/{providers.yaml,SKILL.md,SOUL.md,MEMORY.md,USER.md,lab_status.py,marina-home.example.json} "$stage/hermes/"
   cp server/process/home_assistant.py "$stage/hermes/"
   chmod 644 "$stage/hermes/"*
 
