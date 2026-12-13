@@ -16,8 +16,12 @@ administrator prompt. It uses the credentials already on this Mac to
 configure Hermes, stores the desktop keys in your Keychain and backs up the
 previous app before replacing it. The Dock entry should resolve to the
 replacement at the same path. Use `desktop/install-mac.sh --app-only` for
-updates after Hermes is connected. Each locally signed build gets its own
-Keychain entries from the existing Hermes configuration. If the login
+updates after Hermes is connected. When an Apple Development (or Developer
+ID) certificate is in your Keychain, `build-mac.sh` signs with it, so every
+rebuild is the same app to the Keychain and the saved keys carry over. Set
+`MARINA_SIGN_IDENTITY` to pick a certificate. Without one the build is
+ad-hoc signed and each build gets its own Keychain entries, filled again by
+the installer from the Hermes configuration. If the login
 Keychain is locked, unlock it and rerun the update. The `--home-token /path/to/token` option can
 also install a fresh Home Assistant token for Hermes.
 
@@ -60,6 +64,24 @@ Check that the subscription providers appear in `hermes model` and in the
 desktop picker. Claude's plugin is experimental and uses the subscription's
 Agent SDK allowance. See the [Hermes Claude plugin](https://hermesagent.com/marketplace/claude-subscription-directsdk)
 and [Hermes provider setup](https://hermesagent.com/docs/integrations/providers).
+
+## Changing the models in the picker
+
+The picker has five fixed slots: Gemma (Marina), Claude, ChatGPT, Qwen4 and
+Qwen4 Heretic. Which provider and model each slot uses can be changed
+without a rebuild in
+`~/Library/Application Support/com.skep13.marina/models.json`, for example
+to move to lab3's new names:
+
+```json
+{"qwen4": {"provider": "custom:lab3", "model": "qwen4"},
+ "qwen4_abliterated": {"provider": "custom:lab3", "model": "qwen4-heretic"}}
+```
+
+The keys are `gemma`, `claude`, `chat_gpt`, `qwen4` and `qwen4_abliterated`.
+Restart Marina after editing. The model must also be listed under that
+provider in Hermes (`scripts/hermes/providers.yaml`, applied by
+`configure.py`).
 
 ## Shared desktop memory
 
@@ -186,7 +208,7 @@ viewing and manual input only.
    To test, ask the guest to open a blank text document and type a short
    phrase. Confirm it appears in the console. Stop the tunnel with Ctrl+C.
 
-The installer provisions the Mac keys only. After a locally signed update,
+The installer provisions the Mac keys only. After an ad-hoc signed update,
 re-enter the guest key in Settings if needed. The guest key is separate
 from the Mac key and is never sent to a viewer URL.
 
@@ -225,6 +247,24 @@ fields under its existing `home_assistant:` block, then restart Marina
 there. Spotify uses the same physical Echo via Spotify Connect. Marina's
 voice uses the existing lab2 Bluetooth connection. Test whether your Echo
 switches cleanly between those audio sources.
+
+## Timers, reminders and jobs on the Echo
+
+Anything asked for out loud (through lab2's wake word or the Home Assistant
+pipeline) reports back on the room speaker: the bridge words it and calls
+`assist_satellite.announce` on `assist_satellite.lab2`, which plays on the
+Echo. This covers timers, reminders, and background jobs and Forge coding
+tasks. Ask to be kept posted ("…and update me every ten minutes") and she
+gives a short progress update at that interval (5 to 120 minutes, none in
+quiet hours) until the job finishes. Things asked for in the app, on the
+phone or by Telegram still go there. If the speaker can't be reached, the
+announcement falls back to the usual queue.
+
+Set `speaker_entity` under the bridge's `home_assistant:` block to use a
+different satellite, or `speaker: false` to turn this off.
+
+Background jobs run on Marina's workspace (`workspace:` in the bridge
+config). It must be a reachable Linux machine she can SSH into.
 
 ## Checking the homelab
 

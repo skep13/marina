@@ -17,7 +17,17 @@ for provider in claude chatgpt github; do
   chmod 755 "$launcher"
 done
 xcrun swiftc -O -module-cache-path "$stage/swift-cache" desktop/document-text.swift -o "$bundle/Contents/Helpers/marina-document-text"
-codesign --force --sign - "$bundle/Contents/Helpers/marina-document-text"
+# Sign with a real certificate when there is one, so the app keeps the same
+# identity across rebuilds and its Keychain items stay readable. Otherwise
+# fall back to an ad-hoc signature (keys then need re-entering per build).
+identity="${MARINA_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID Application/ {print $2; exit}')}"
+if [[ -n "$identity" ]]; then
+  echo "Signing with $identity"
+  touch "$bundle/Contents/Resources/stable-signing"
+else
+  identity=-
+fi
+codesign --force --sign "$identity" "$bundle/Contents/Helpers/marina-document-text"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,7 +48,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
   <key>NSLocalNetworkUsageDescription</key><string>Marina connects to your home voice server and workspace consoles.</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$bundle"
+codesign --force --sign "$identity" "$bundle"
 codesign --verify --strict "$bundle"
 ditto -c -k --norsrc --keepParent "$bundle" "$stage/Marina-macOS.zip"
 mv -f "$stage/Marina-macOS.zip" dist/Marina-macOS.zip

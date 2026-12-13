@@ -81,8 +81,9 @@ def set_reminder(when, what):
         items = _load()
         if len(items) >= MAX_PENDING:
             return "There are too many reminders waiting already. Cancel some first."
+        from process.llm_funcs import llm_scr
         items.append({"id": uuid.uuid4().hex[:8], "at": at.isoformat(timespec="minutes"),
-                      "what": what})
+                      "what": what, "speaker": llm_scr._voice()})
         items.sort(key=lambda r: r["at"])
         _save(items)
     _ensure_watcher()
@@ -139,7 +140,10 @@ def announcement(reminder, now=None):
 def _watch(announce):
     while True:
         for r in due():
-            announce(announcement(r))
+            if r.get("speaker"):
+                announce(announcement(r), speaker=True)
+            else:
+                announce(announcement(r))
         time.sleep(CHECK_SECONDS)
 
 

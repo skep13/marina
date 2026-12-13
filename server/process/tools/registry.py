@@ -62,7 +62,29 @@ def pending_announcement():
         return _announcements.pop(0) if _announcements else None
 
 
-def _announce(text):
+# Set by the server: say(instruction) -> True once she has said it on the
+# room speaker. Without it, or if it fails, it goes in the queue as usual.
+speaker_hook = None
+
+
+def from_speaker():
+    """Whether the request being answered right now came from a speaker."""
+    from process.llm_funcs import llm_scr
+    return llm_scr._voice()
+
+
+def _announce(text, speaker=False):
+    if speaker and speaker_hook:
+        def deliver():
+            try:
+                if speaker_hook(text):
+                    return
+            except Exception as e:
+                print(f"[speaker] {type(e).__name__}: {e}", flush=True)
+            with _lock:
+                _announcements.append(text)
+        threading.Thread(target=deliver, daemon=True, name="speaker-announce").start()
+        return
     with _lock:
         _announcements.append(text)
 
@@ -83,11 +105,12 @@ def set_timer(minutes, label=""):
         return "Timers have to be between a moment and a day."
 
     what = (label or "").strip()
+    spoken = from_speaker()
 
     def fire():
         time.sleep(minutes * 60)
         _announce(f"The timer you set{f' for {what}' if what else ''} just "
-                  f"went off. Tell them, in your own words, in one sentence.")
+                  f"went off. Tell them, in your own words, in one sentence.", speaker=spoken)
 
     threading.Thread(target=fire, daemon=True).start()
     pretty = f"{int(minutes)} minutes" if minutes >= 1 else f"{int(minutes * 60)} seconds"

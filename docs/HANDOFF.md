@@ -1,17 +1,41 @@
-# Handoff: Marina, the one app, voice and the house (updated 2026-12-12, late)
+# Handoff: Marina, the one app, voice and the house (updated 2026-12-13)
 
-> **Implementation update.** The new Mac app, TV picker and Hermes setup
-> now live in this repository. Use [DESKTOP.md](DESKTOP.md) for current
-> build and deployment instructions and the room acceptance checks. The
-> history below describes the earlier checkout and running services.
+## Where things stand (2026-12-13)
 
-Pick up from here. This covers what still has to be built, everything left to do, and how every
-running piece works. Device and key details are also in [HOME.md](HOME.md) (the agent's "home"
-skill). Older plans are in [ONE-APP.md](ONE-APP.md); where they differ, this file wins.
+**Done**
+- **Marina.app** lives in this repo (`desktop/`), built on Hermes: chats, history,
+  model picker, Work mode, attachments, memory, voice in and out, and **Avatar
+  mode** with her VRM (from Codex's `marina-restore-features`, merged into main).
+  Build and install: [DESKTOP.md](DESKTOP.md).
+- Eyes-only icon (`app/build/icon.png`).
+- Her stance in the avatar panel: angled to the camera, settled on one leg,
+  feet turned out, head tilted (`app/renderer/stance.js`, `app.js`, `FACING`).
+- Builds are signed with the Apple Development certificate, so Keychain keys
+  survive rebuilds.
+- Picker models can be changed in `models.json` without a rebuild.
+- **Voice to the Echo:** timers, reminders and background jobs asked for by
+  voice are said on the Echo; jobs can give progress updates every N minutes.
+  Deployed to lab3 on 2026-12-13 (backups `*.bak-before-speaker-20261213`).
+- lab3's bridge also has `/v1/marina/speech`, `/v1/marina/transcribe` and
+  `/v1/homelab/status` now, so the app's voice can come from lab3.
 
-> **Decision change (2026-12-12):** the app is built on **Hermes**, not Annex.
-> Do **not** run `~/agent-platform/scripts/install-marina.sh`; it only updates Annex.
-> Annex's branch `one-app` stays as a source of parts (the Home panel code, the Tauri wrapper).
+**Broken or missing**
+- **Marina's workspace is gone.** The bridge's `workspace.host` is
+  192.168.1.131, the old Linux Mint PC. It doesn't answer, so background jobs
+  and Forge coding tasks can't run. Pick a new machine for her and update
+  `workspace:` in `/var/lib/marina/character_config.yaml` on lab3.
+- **The media container ct118 was destroyed** on lab1 on 2026-12-13 at 11:17 GMT
+  from the Proxmox console. It held atv-cast (the TV picker) and Plex, and
+  there's no backup. The empty media folders are still at
+  `/mnt/storage/Media`. atv-cast's code is in `satellite/atv_cast.py`.
+- lab3's `marina_server.py` is still an older branch; only the pieces above
+  were patched in. Don't copy the repo's whole file over it.
+- Shared desktop memory and the Marina persona in Hermes' `SOUL.md` go to
+  every model, not just Marina. The earlier plan said the other models get
+  no persona. That needs a decision.
+
+The sections below are the earlier plan and reference; where they disagree
+with this status, this status wins.
 
 ---
 
@@ -116,7 +140,7 @@ skill). Older plans are in [ONE-APP.md](ONE-APP.md); where they differ, this fil
 - [ ] Decide what happens to Annex (`~/agent-platform`). Its core still runs as the LaunchDaemon
   `com.annex.core` on port 4400; stop it once nothing uses it. The Home panel code on branch
   `one-app` can be ported or dropped.
-- [ ] Commit the work. **Nothing is committed** yet:
+- [x] Commit the work (done 2026-12-13). Old note, for reference:
   - this repo: `server/process/openai_api.py`, `server/marina_server.py`, `server/process/tools/{apple_tv,home,registry}.py`, `satellite/`, `docs/`, and the earlier app changes;
   - `~/agent-platform`, branch `one-app`.
   - Marina eval results stay uncommitted (house rule).

@@ -24,6 +24,21 @@ def enabled():
     return bool(URL)
 
 
+# The room speaker: lab2's Assist satellite, which plays on the Echo. Timers,
+# reminders and jobs asked for by voice are said here, not on the phone.
+SPEAKER = str(_cfg.get("speaker_entity") or "assist_satellite.lab2").strip()
+
+
+def speaker_enabled():
+    return enabled() and bool(SPEAKER) and _cfg.get("speaker", True) is not False
+
+
+def speaker_say(message):
+    """Say these words on the room speaker. Raises if Home Assistant refuses."""
+    _call("POST", "/api/services/assist_satellite/announce",
+          {"entity_id": SPEAKER, "message": message, "preannounce": False}, timeout=60)
+
+
 def _token():
     try:
         return Path(str(_cfg.get("token_file") or "")).expanduser().read_text().strip()

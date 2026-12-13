@@ -41,7 +41,17 @@ enum ModelChoice {
 }
 
 impl ModelChoice {
-    fn route(self) -> (&'static str, &'static str) {
+    fn key(&self) -> &'static str {
+        match self {
+            Self::Gemma => "gemma",
+            Self::Claude => "claude",
+            Self::ChatGpt => "chat_gpt",
+            Self::Qwen4 => "qwen4",
+            Self::Qwen4Abliterated => "qwen4_abliterated",
+        }
+    }
+
+    fn default_route(&self) -> (&'static str, &'static str) {
         match self {
             Self::Gemma => ("custom:marina", "marina"),
             Self::Claude => ("claude-subscription-directsdk-experimental", "sonnet"),
@@ -50,6 +60,49 @@ impl ModelChoice {
             Self::Qwen4Abliterated => ("custom:lab3", "narwhal"),
         }
     }
+
+    /// The picker's slots are fixed; which provider and model each one uses
+    /// can be changed without a rebuild in
+    /// ~/Library/Application Support/com.skep13.marina/models.json, e.g.
+    /// {"qwen4": {"provider": "custom:lab3", "model": "qwen4"}}.
+    fn route(&self) -> (String, String) {
+        let (provider, model) = self.default_route();
+        let chosen = model_overrides()
+            .get(self.key())
+            .map(|route| (route.provider.clone(), route.model.clone()));
+        chosen.unwrap_or_else(|| (provider.into(), model.into()))
+    }
+}
+
+#[derive(Deserialize, Clone)]
+struct Route {
+    provider: String,
+    model: String,
+}
+
+fn valid_route_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 120
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.:/".contains(&c))
+}
+
+fn model_overrides() -> std::collections::HashMap<String, Route> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Default::default();
+    };
+    let path = std::path::Path::new(&home)
+        .join("Library/Application Support/com.skep13.marina/models.json");
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Default::default();
+    };
+    let routes: std::collections::HashMap<String, Route> =
+        serde_json::from_str(&text).unwrap_or_default();
+    routes
+        .into_iter()
+        .filter(|(_, r)| valid_route_part(&r.provider) && valid_route_part(&r.model))
+        .collect()
 }
 
 #[derive(Deserialize)]

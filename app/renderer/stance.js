@@ -38,6 +38,7 @@ const SPREAD = [-0.07, 0, 0.06, 0.13];  // about the palm, + away from the thumb
 const THUMB_AIM = [[0.72, 0.5, 0.22], [0.86, 0.22, 0.42]];
 const THUMB_TIP = 0.28;                 // the last thumb joint's bend
 
+const TOE_OUT = 0.1;      // rad both feet turn out at rest
 const HIP_YAW = 0.05;     // rad the pelvis turns, free hip forward
 const FREE_HEEL = 0.13;   // rad the free foot's heel comes up, toes down
 const SWAY = 0.07;        // the never-quite-still drift of her weight
@@ -83,7 +84,8 @@ export class Stance {
     this.up_w = 0; this.up_wv = 0; // her upper body follows the hips a beat later
     this.turn = 0; this.turnTarget = 0; this.turnV = 0;
     this.clock = Math.random() * 100;
-    const foot = () => ({ x: 0, z: 0, yaw: 0, lift: 0, pitch: 0 });
+    // Feet a touch turned out, as people stand; parallel feet look drilled.
+    const foot = () => ({ x: 0, z: 0, yaw: TOE_OUT, lift: 0, pitch: 0 });
     this.feet = { 1: foot(), [-1]: foot() };
     this.queue = [];            // foot moves waiting for the weight to come off
     this.task = null;
@@ -180,6 +182,12 @@ export class Stance {
     for (const [o, q] of saved) o.quaternion.copy(q);
     this.b.hips.position.copy(savedHips);
     vrm.scene.updateWorldMatrix(true, true);
+
+    // Nobody stands evenly on both feet for long: start already settled on
+    // one leg, the free foot a little forward and turned out.
+    const side = Math.random() < 0.5 ? 1 : -1;
+    this.w = this.wT = this.up_w = side * rand(0.55, 0.8);
+    Object.assign(this.feet[-side], { x: rand(0, 0.02) * this.k, z: rand(0.02, 0.05) * this.k, yaw: rand(0.18, 0.32) });
   }
 
   // A scene-frame direction in a bone's own rest frame (bind pose).
@@ -229,7 +237,9 @@ export class Stance {
       if (back && Math.abs(this.w) > 0.4 && (Math.abs(out.x) + Math.abs(out.z) + out.yaw) > 0.03) {
         this.step(-Math.sign(this.w), 0, rand(-0.01, 0.02), rand(0, 0.12));
       }
-      this.shiftTo(rand(-0.25, 0.25));
+      // Back onto a leg, not to attention: mostly the one she's on.
+      const keep = Math.random() < 0.7 ? Math.sign(this.w) || 1 : -(Math.sign(this.w) || 1);
+      this.shiftTo(keep * rand(0.45, 0.8));
     }
   }
 
@@ -248,10 +258,17 @@ export class Stance {
       if (Math.random() < 0.35) this.replace(-side);
     } else if (r < 0.75) {
       this.shiftTo(-Math.sign(this.w) * rand(0.5, 0.95), rand(1.2, 1.8));
-    } else {
+    } else if (r < 0.9) {
+      // Re-place the free foot and stay on the same leg.
       const free = this.freeFoot();
-      if (free) this.step(free, 0, rand(-0.01, 0.02), rand(0, 0.15));
+      if (free) this.replace(free);
+      this.shiftTo(Math.sign(this.w) * rand(0.5, 0.85), rand(1.1, 1.6));
+    } else {
+      // Only now and then square up, and not for long (restless is short).
+      const free = this.freeFoot();
+      if (free) this.step(free, 0, rand(-0.01, 0.02), rand(TOE_OUT, 0.18));
       this.shiftTo(rand(-0.2, 0.2), rand(1.1, 1.6));
+      this.restless = Math.min(this.restless, rand(3, 6));
     }
   }
 

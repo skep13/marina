@@ -1933,6 +1933,39 @@ def _say_unprompted(extra_system, tags=None, guard=False):
     push.send(text, tags=tags)
 
 
+def _say_on_speaker(instruction):
+    """A timer, reminder or job update for something asked out loud: she
+    words it briefly and it is said on the room speaker (the Echo, through
+    lab2's satellite). False if it couldn't be said, so it goes the usual way."""
+    from process.llm_funcs import llm_scr
+    from process.tools import home
+    if not home.speaker_enabled():
+        return False
+    # Don't talk over an answer she's still giving.
+    for _ in range(60):
+        if not _answering_you():
+            break
+        time.sleep(1.0)
+    # The note goes in as the last message, where she can't miss it; in the
+    # system prompt she treated it as a chance to chat and said something else.
+    note = ("(Not from them: an automatic note for you. " + instruction.strip() +
+            " Say it now, out loud on the speaker in their room: one or two short "
+            "spoken sentences about this and nothing else, no greeting.)")
+    llm_scr.voice_mode(True)
+    try:
+        text = "".join(p for p in llm_stream(note, use_tools=False) if isinstance(p, str)).strip()
+    finally:
+        llm_scr.voice_mode(False)
+    spoken = split_reply(text)["speech"].strip() if text else ""
+    if not spoken or re.search(r"tool[ _]?call|call:\w|\{\s*\w+\s*:", spoken):
+        print(f"[speaker] nothing sayable for an announcement: {text[:100]!r}", flush=True)
+        return False
+    home.speaker_say(spoken)
+    save_turn(None, text)
+    print(f"[speaker] announced: {spoken[:120]}", flush=True)
+    return True
+
+
 def _push_loop():
     """Her unprompted words when no app is there to hear them."""
     while True:
@@ -1979,6 +2012,8 @@ if _web.get("enabled"):
 
 if __name__ == "__main__":
     import uvicorn
+
+    tools.speaker_hook = _say_on_speaker
 
     from process import telegram
     telegram.start(transcribe=lambda path: transcribe_file(whisper(), path),

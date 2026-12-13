@@ -6,6 +6,8 @@ providers:
     models:
       narwhal-qwen4: {context_length: 131072}
       narwhal: {}
+      qwen4: {context_length: 131072}
+      qwen4-heretic: {context_length: 131072}
   marina:
     api: http://192.168.1.15:8765/v1
     key_env: MARINA_BRIDGE_KEY

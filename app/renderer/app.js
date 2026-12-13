@@ -8,6 +8,11 @@ import { Collide } from './collide.js';
 const WEB = !!window.marina?.web;
 // Drawn inside the iPhone app, which does the talking to the bridge itself.
 const EMBEDDED = !!window.marina?.embedded;
+// The desktop avatar panel stands her at a slight angle to the camera (rad,
+// + turns her towards the viewer's right); her upper body and head turn
+// back towards you, her eyes find you. Square-on to the camera looks drilled.
+const FACING = Number(window.marina?.facing) || 0;
+const HEAD_TILT = FACING ? 0.035 : 0;
 const BRIDGE = WEB ? '' : 'http://127.0.0.1:8765';
 // The "Record a clip" window (record.js): a 1080x1920 portrait frame that
 // record.js composites, captions and records; none of the chat runs here.
@@ -142,7 +147,9 @@ function frameUpperBody(v) {
   // pull back until at least MIN_WIDTH metres fit across, and lower the aim
   // so her head stays near the top rather than floating in the middle.
   // The phone shows her down to the hips, so her hands are in view.
-  const MIN_WIDTH = recordWidth || (EMBEDDED ? 0.62 : 0.5);
+  // Standing at an angle, her weight slides from leg to leg: leave room
+  // either side so a shift never pushes an arm out of the panel.
+  const MIN_WIDTH = recordWidth || (FACING ? 0.78 : EMBEDDED ? 0.62 : 0.5);
   const VIEW_HEIGHT = Math.max(EMBEDDED ? 0.86 : 0.67, MIN_WIDTH / camera.aspect);
   const DROP = EMBEDDED ? VIEW_HEIGHT / 2 - 0.25 : 0.06 + (VIEW_HEIGHT - 0.67) * 0.3;
   const fovRad = (camera.fov * Math.PI) / 180;
@@ -165,6 +172,7 @@ async function mountVRM(arrayBuffer, label) {
   }
 
   VRMUtils.rotateVRM0(next);
+  next.scene.rotation.y += FACING;
   VRMUtils.removeUnnecessaryVertices?.(next.scene);
   VRMUtils.combineSkeletons?.(next.scene);
 
@@ -884,7 +892,7 @@ function updateBody(t, dtBody) {
   const shift = fbm(t * 0.031 + 61) * energy;
 
   const TK = 2.6, TC = 2.9;
-  torsoV.y += (TK * (gazeHead.x - torsoS.y) - TC * torsoV.y) * dtBody;
+  torsoV.y += (TK * (gazeHead.x - FACING * 0.9 - torsoS.y) - TC * torsoV.y) * dtBody;
   torsoV.x += (TK * (-gazeHead.y - torsoS.x) - TC * torsoV.x) * dtBody;
   torsoS.y += torsoV.y * dtBody;
   torsoS.x += torsoV.x * dtBody;
@@ -940,8 +948,8 @@ function updateBody(t, dtBody) {
   const followY = gazeHead.x * 0.40;
 
   const idleX = pointer.y * 0.09 + 0.016 * nx * energy;
-  const idleY = pointer.x * 0.17 + 0.034 * ny * energy;
-  const idleZ = 0.018 * nz * energy;
+  const idleY = pointer.x * 0.17 + 0.034 * ny * energy - FACING * 0.5;
+  const idleZ = 0.018 * nz * energy + HEAD_TILT;
 
   const HK = 5.0, HC = 4.2;
   headV.x += (HK * (idleX - headS.x) - HC * headV.x) * dtBody;

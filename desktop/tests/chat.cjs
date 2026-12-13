@@ -38,7 +38,10 @@ class Element {
   close() { this.open = false; }
 }
 const html = fs.readFileSync('desktop/dist/index.html', 'utf8');
-assert(!html.includes('<iframe'));
+// The only frame is Marina's bundled avatar page, loaded on demand.
+const frames = [...html.matchAll(/<iframe[^>]*>/g)].map(([tag]) => tag);
+assert.deepEqual(frames.map((tag) => /data-src="([^"]+)"/.exec(tag)?.[1]), ['./avatar/index.html']);
+assert(frames.every((tag) => !/\ssrc=/.test(tag)));
 const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id]) => [id,new Element()]));
 const get = (id) => elements.get(id);
 get('composer').parentElement = new Element();
@@ -90,7 +93,7 @@ const event = {preventDefault(){}};
 (async () => {
   await new Promise(setImmediate);
   assert.equal(get('activity').textContent,'Ready');
-  assert.deepEqual(get('models').children.map((entry)=>entry.textContent),['Gemma','Claude','ChatGPT','Qwen4','Qwen4 Abliterated']);
+  assert.deepEqual(get('models').children.map((entry)=>entry.textContent),['Gemma','Claude','ChatGPT','Qwen4','Qwen4 Heretic']);
   await get('chats').children[0].events.click();
   assert.equal(get('messages').children[0].children[1].textContent,'Saved result');
   get('folder-name').value = 'House';

@@ -9,6 +9,8 @@
 
   window.marina = {
     embedded: true,
+    // Stand at a slight angle in the panel, not square to the camera.
+    facing: 0.25,
     loadMocap: async () => {
       const response = await fetch('mocap.bin');
       return response.ok ? response.arrayBuffer() : null;

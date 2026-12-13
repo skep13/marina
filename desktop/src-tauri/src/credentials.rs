@@ -31,18 +31,30 @@ impl Credential {
     fn account(self) -> Result<String, String> {
         // A locally signed release gets a different trusted executable when
         // rebuilt. Match the Keychain item to the actual installed binary.
-        static SCOPE: OnceLock<Result<String, String>> = OnceLock::new();
+        // A build signed with a real certificate (build-mac.sh leaves a
+        // stable-signing marker) keeps one identity, so its names are fixed.
+        static SCOPE: OnceLock<Result<Option<String>, String>> = OnceLock::new();
         let scope = SCOPE.get_or_init(|| {
             let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+            let stable = executable
+                .parent()
+                .and_then(std::path::Path::parent)
+                .is_some_and(|contents| contents.join("Resources/stable-signing").is_file());
+            if stable {
+                return Ok(None);
+            }
             let bytes = std::fs::read(executable).map_err(|error| error.to_string())?;
-            Ok(URL_SAFE_NO_PAD.encode(Sha256::digest(bytes)))
+            Ok(Some(URL_SAFE_NO_PAD.encode(Sha256::digest(bytes))))
         });
         let name = match self {
             Self::Hermes => "hermes-api",
             Self::Voice => "marina-voice-api",
             Self::Guest => "guest-hermes-api",
         };
-        Ok(format!("{name}-{}", scope.as_ref().map_err(Clone::clone)?))
+        Ok(match scope.as_ref().map_err(Clone::clone)? {
+            Some(hash) => format!("{name}-{hash}"),
+            None => name.to_owned(),
+        })
     }
 }
 

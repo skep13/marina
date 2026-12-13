@@ -863,7 +863,16 @@ def _status(ids):
     return result
 
 
-def start_job(command, name="", cwd=""):
+def _every(minutes):
+    """Progress updates every this many minutes (5 to 120), or 0 for none."""
+    try:
+        minutes = float(minutes or 0)
+    except (TypeError, ValueError):
+        return 0
+    return 0 if minutes <= 0 else max(5.0, min(120.0, minutes))
+
+
+def start_job(command, name="", cwd="", update_every_minutes=0):
     """Start something long on the machine and come back to it later."""
     command = (command or "").strip()
     if not command:
@@ -881,21 +890,28 @@ def start_job(command, name="", cwd=""):
         _log("job", name or command, False, _last_line(out))
         return f"Couldn't start it: {out.strip()[:300]}"
     import time as _t
+    from process.llm_funcs import llm_scr
+    every = _every(update_every_minutes)
     job = {"id": m.group(1), "name": (name or command.splitlines()[0])[:120],
-           "command": command[:300], "started": _t.time(), "done": False}
+           "command": command[:300], "started": _t.time(), "done": False,
+           # Asked for out loud: its news is said on the room speaker.
+           "speaker": llm_scr._voice(),
+           "every": every, "next_update": _t.time() + every * 60 if every else None}
     jobs = _jobs() + [job]
     _save_jobs(jobs)
     _watch()
     print(f"[workspace] started job {job['id']}: {job['name']}", flush=True)
+    updates = (f" You'll also get a progress update every {every:g} minutes to pass on."
+               if every else "")
     return (f"Started it in the background as job {job['id']} ({job['name']}). It keeps "
             "going after you reply; you'll be told when it finishes, and job_status "
-            "shows how it's doing.")
+            "shows how it's doing." + updates)
 
 
 FORGE = str(_cfg.get("forge") or "~/.local/bin/forge")
 
 
-def forge_task(project, task):
+def forge_task(project, task, update_every_minutes=0):
     """Hand a whole coding task to Forge on the machine, in the background."""
     try:
         path = _project_dir(project)
@@ -909,7 +925,7 @@ def forge_task(project, task):
              "you changed and how you checked it.")
     command = (f"{FORGE} run {shlex.quote(brief)} 2>&1 | grep -v '^dsh: reasoning:'")
     out = start_job(command, name=f"Forge: {task.splitlines()[0][:80]}",
-                    cwd=path)
+                    cwd=path, update_every_minutes=update_every_minutes)
     if "Started it" not in out:
         return out
     jobs = _jobs()
@@ -973,6 +989,10 @@ def check_jobs():
     changed = False
     for j in running:
         s = st.get(j["id"])
+        if s and s["state"] == "running" and j.get("every") and _t.time() >= (j.get("next_update") or 0):
+            j["next_update"] = _t.time() + j["every"] * 60
+            changed = True
+            _progress(j, s, _t.time())
         if not s or s["state"] not in ("done", "gone"):
             continue
         j["done"] = True
@@ -990,10 +1010,27 @@ def check_jobs():
                 f"exited with {s.get('exit')} ({'worked' if ok else 'something went wrong'}). "
                 f"Its last output:\n{(s.get('tail') or '(nothing)')[-1200:]}\n"
                 "Tell them how it went in a sentence or two, in your own words: "
-                "what finished, and if it failed, what failed.")
+                "what finished, and if it failed, what failed.",
+                speaker=bool(j.get("speaker")))
     if changed:
         _save_jobs(jobs)
     return sum(1 for j in jobs if not j.get("done"))
+
+
+
+def _progress(job, status, now):
+    """The every-N-minutes update on a job that's still going."""
+    from process import idle
+    if not on_job_done or idle.in_quiet_hours():
+        return
+    took = max(1, round((now - job.get("started", now)) / 60))
+    on_job_done(
+        f"A job you started on {NAME} is still running: {job['name']}. It has been "
+        f"going about {took} minutes. Its latest output:\n"
+        f"{(status.get('tail') or '(nothing yet)')[-1200:]}\n"
+        "Give them a short progress update, in one or two sentences, in your own words: "
+        "what it's doing now. Don't read out code, paths or numbers that don't matter.",
+        speaker=bool(job.get("speaker")))
 
 
 _watching = False
@@ -1302,7 +1339,9 @@ SPECS += [
                        "only knows what you tell it. You're told when it finishes.",
         "parameters": {"type": "object", "properties": {
             "project": {"type": "string"},
-            "task": {"type": "string", "description": "What to do, where, and how to check it."}},
+            "task": {"type": "string", "description": "What to do, where, and how to check it."},
+            "update_every_minutes": {"type": "number", "description":
+                "If they asked to be kept posted, how often (minutes) to give them a progress update."}},
             "required": ["project", "task"]}}),
     ("start_job", start_job, {
         "description": "Start a long-running command in the background: big installs, "
@@ -1315,6 +1354,8 @@ SPECS += [
                 "command": {"type": "string"},
                 "name": {"type": "string", "description": "A few words for what it is, e.g. 'system update'."},
                 "cwd": {"type": "string"},
+                "update_every_minutes": {"type": "number", "description":
+                    "If they asked to be kept posted, how often (minutes) to give them a progress update."},
             },
             "required": ["command"],
         }}),

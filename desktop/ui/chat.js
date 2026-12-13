@@ -15,7 +15,7 @@ const modelNames = {
   claude: 'Claude',
   chat_gpt: 'ChatGPT',
   qwen4: 'Qwen4',
-  qwen4_abliterated: 'Qwen4 Abliterated',
+  qwen4_abliterated: 'Qwen4 Heretic',
 };
 
 function stored(key, fallback) {
@@ -28,7 +28,7 @@ function modelKey(value) {
   if (value?.includes('claude') || value === 'sonnet') return 'claude';
   if (value?.includes('codex') || value?.startsWith('gpt-')) return 'chat_gpt';
   if (['narwhal', 'custom:lab3/narwhal', 'qwen4-heretic'].includes(value)) return 'qwen4_abliterated';
-  if (value?.includes('narwhal-qwen4')) return 'qwen4';
+  if (value?.includes('narwhal-qwen4') || ['qwen4', 'custom:lab3/qwen4'].includes(value)) return 'qwen4';
   return 'gemma';
 }
 

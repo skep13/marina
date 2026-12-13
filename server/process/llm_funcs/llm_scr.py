@@ -635,7 +635,9 @@ VOICE_TOOL_ROUNDS = 2
 VOICE_TOOLS = {"home_control", "home_status", "play_on_tv", "stop_tv", "spotify_music",
                "set_timer", "set_reminder", "list_reminders", "cancel_reminder",
                "add_to_list", "read_list", "remove_from_list", "weather",
-               "web_search", "remember", "forget"}
+               "web_search", "remember", "forget",
+               # Long work asked for out loud: started now, reported on the speaker.
+               "projects", "forge_task", "start_job", "job_status", "stop_job"}
 
 
 def voice_mode(on=True):
