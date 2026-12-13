@@ -50,6 +50,11 @@ const TALK_BONE = { leftHand: 0.35, rightHand: 0.35, leftUpperArm: 0.7, rightUpp
 const TALK_MIN_LEFT = 2.6;     // s of clip left after a random start
 const TALK_QUIET = 0.25, TALK_STRENGTH = [0.6, 1.15];
 const mirrorName = (b) => (b.startsWith('left') ? 'right' + b.slice(4) : b.startsWith('right') ? 'left' + b.slice(5) : b);
+// Sitting on a window or held up, her legs and hips are stance.js's alone:
+// the clips were captured standing, and even a quiet idle one stood her up.
+// Idle clips also leave her arms be then, so her hands stay on the edge.
+const LOWER = /^hips$|(UpperLeg|LowerLeg|Foot|Toes)$/;
+const ARM = /(Shoulder|UpperArm|LowerArm|Hand)$/;
 // Neck and head: how much of a clip they take; app.js's gaze keeps the rest.
 const HEAD_SHARE = { neck: 0.55, head: 0.45 };
 
@@ -269,13 +274,16 @@ export class Mocap {
       : this.layers.filter((l) => l.w > 0.001).map((l) => {
         // Ease against the layer's own peak (talk and idle never reach 1).
         const peak = l.kind === 'action' ? 1 : Math.max(l.w, l.target, 0.001);
-        return { key: l.key, t: l.t, w: ease(Math.min(1, l.w / peak)) * peak, talk: l.kind === 'talk', mirror: l.mirror };
+        return { key: l.key, t: l.t, w: ease(Math.min(1, l.w / peak)) * peak, talk: l.kind === 'talk', idle: l.kind === 'idle', mirror: l.mirror };
       });
     if (!layers.length) return;
     const [q, tmp] = this._q;
     for (const [bone, node] of Object.entries(this.nodes)) {
       const share = HEAD_SHARE[bone];
+      if (this.seated && LOWER.test(bone)) continue;
+      const arm = this.seated && ARM.test(bone);
       for (const l of layers) {
+        if (arm && l.idle) continue;
         const src = l.mirror ? mirrorName(bone) : bone;
         if (l.talk && !this.mean[l.key]?.[src]) continue;
         if (!this.rot(l.key, src, l.t, q)) continue;
@@ -301,7 +309,7 @@ export class Mocap {
       }
     }
     const hips = this.nodes.hips;
-    if (hips && this.hipsRest) {
+    if (hips && this.hipsRest && !this.seated) {
       const p = [0, 0, 0];
       for (const l of layers) {
         if (l.talk || !this.hipsMove(l.key, l.t, p)) continue;

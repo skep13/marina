@@ -3296,7 +3296,7 @@ if (EMBEDDED) {
     },
     // On the desktop: stand, sit (on a window's edge) or held (picked up).
     setPosture(posture) {
-      if (['stand', 'sit', 'held'].includes(posture)) stance.posture = posture;
+      if (['stand', 'sit', 'held'].includes(posture)) { stance.posture = posture; mocap.seated = posture !== 'stand'; }
     },
     // Where her seat and her feet are, in CSS px of this page: the window
     // is placed so the seat is on a window's edge, or the feet on the floor.
