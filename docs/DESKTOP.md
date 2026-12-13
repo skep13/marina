@@ -1,0 +1,219 @@
+# Marina on the Mac and in the room
+
+The macOS app now lives in `desktop/` in the Marina repository. It uses the
+Marina voice bridge and the Hermes gateway for chats,
+history and model selection. The package uses the same `com.skep13.marina`
+bundle ID as the current Dock app. The Electron companion, Linux build and
+iPhone voice bridge still have their existing entry points.
+
+## macOS
+
+Run `npm ci --prefix app` if the existing frontend dependencies are missing.
+Run `desktop/build-mac.sh` to create a new desktop build.
+It produces `dist/Marina-macOS.zip`, a signed-for-local-use Apple Silicon app.
+From your macOS Terminal, run `desktop/install-mac.sh` and approve the
+administrator prompt. It uses the credentials already on this Mac to
+configure Hermes, stores the desktop keys in your Keychain and backs up the
+previous app before replacing it. The Dock entry should resolve to the
+replacement at the same path. Use `desktop/install-mac.sh --app-only` for
+updates after Hermes is connected. Each locally signed build gets its own
+Keychain entries from the existing Hermes configuration. If the login
+Keychain is locked, unlock it and rerun the update. The `--home-token /path/to/token` option can
+also install a fresh Home Assistant token for Hermes.
+
+Open Marina's Settings and enter the Hermes API key. A separate voice key is
+optional. With the lab3 bridge's `api.key` in the voice field, Marina streams
+speech from lab3. Without a voice key, the app tries the Mac's local voice
+bridge on port 8765. The Voice button controls whether the Mac plays replies.
+The room's existing wake-word voice path still plays on the Echo.
+
+## Hermes gateway and subscriptions
+
+Use a Hermes release providing `/api/sessions`, `/api/model/options`,
+per-request model selection and `/api/jobs`. The desktop gateway is bound to
+`127.0.0.1:8642`. Keep the dashboard and existing Tailscale configuration for
+phone sign-in.
+
+Run `scripts/hermes/configure.py` with the Hermes environment's Python as
+the macOS `agent` account. If that account cannot read this repo, stage a
+readable temporary directory containing `scripts/hermes/` and
+`server/process/home_assistant.py` together. The installer takes the existing
+lab3 key from `/Users/agent/.annex/lab3-key` and the Marina bridge key from
+`/Users/agent/.hermes/marina-bridge-key`, or uses existing entries in the
+Hermes `.env`. It backs up changed files, adds the home skill and merges
+Marina's persona into SOUL.md. Existing memory files are kept. Merge any
+private notes into those files on the host.
+
+In Marina → Settings, use **Sign in to ChatGPT** or **Sign in to Claude**.
+Finish one at a time. Terminal asks for local administrator approval because
+the Hermes user is separate. Finish the provider login in the browser. If
+the browser does not appear, use the provider link printed by the CLI.
+The Terminal window reports the outcome and restarts the Mac gateway
+after a successful login. This does not sign the VM into any account.
+
+For manual setup under the agent account, sign into ChatGPT with
+`hermes auth add openai-codex`. For Claude, install the official Claude Code
+CLI, run `hermes plugins install claude-subscription-directsdk` and sign in
+with `claude auth login`. On this Mac, `desktop/install-mac.sh --subscriptions`
+runs those sign-in steps as the agent user and restarts the gateway.
+Check that the subscription providers appear in `hermes model` and in the
+desktop picker. Claude's plugin is experimental and uses the subscription's
+Agent SDK allowance. See the [Hermes Claude plugin](https://hermesagent.com/marketplace/claude-subscription-directsdk)
+and [Hermes provider setup](https://hermesagent.com/docs/integrations/providers).
+
+## Shared desktop memory
+
+Open **Memory** in the sidebar. Shared memory is on by default. Notes,
+open tasks and short excerpts from the last five eligible text exchanges
+are appended as reference material to each outgoing desktop chat request.
+Every selected provider can see that context across chats and folders.
+Mac and VM have distinct local records. The desktop stores this data in
+WebKit local storage. Hermes and the model provider can retain previously
+sent context in their histories. Turning this off or clearing it and saving
+affects future desktop requests only. Hermes has its own server memories.
+
+The Mac starts with a dated project handoff drawn from Claude's repository
+commits, the handoff documents and ChatGPT's desktop work. Review or edit
+it under **Memory → Project handoff and model history**. The app retains
+the two latest eligible text exchanges for Claude and two for ChatGPT
+separately from the five most recent overall. These are short excerpts,
+not a full archive. It does not read unrelated chats in other apps or
+automatically refresh the dated guide from git. Preserve lasting decisions
+in Project notes. Clearing and saving removes the guide and excerpts too.
+
+Use **Remember that …** and **Todo: …** as individual chat messages to
+save durable lines after a successful reply. Edit or remove completed tasks
+in Memory. The automatic log skips turns with attachments and some obvious
+credential patterns, but cannot reliably detect secrets. Keep sensitive data
+out of chats. Old chat history is not automatically imported.
+
+Run `desktop/build-frontend.sh && node desktop/tests/chat.cjs` from the repo
+root for local simulated chat, memory, sign-in and viewer tests.
+
+## Browsing YouTube from the sofa
+
+1. Deploy `satellite/atv_cast.py` and `satellite/atv_ui.html` together to
+   the existing atv-cast service on lab1 ct118, then restart the service.
+2. Launch Web Browser from the LG Home menu and bookmark
+   `http://192.168.1.65:8790/tv`. Enter the existing atv-cast key on the
+   TV once. Keep that browser on the home network.
+3. Use the LG remote to pick a category, search, or select a video. The
+   selected video is sent to Apple TV by AirPlay. Configure the service
+   with `--ha-token-file /etc/atv-cast/ha-token` and a current Home
+   Assistant token to switch the LG to HDMI 3 automatically. Without the
+   input switch, choose HDMI 3 using the LG remote. Return to the browser
+   bookmark to pick another video.
+
+The Apple TV 3 can play the video through AirPlay. Its built-in Home Screen
+does not accept custom apps. The LG remote controls the picker and the
+Apple TV remote controls Apple TV playback.
+
+## Work mode on the TV
+
+From Mac Control Centre, open Screen Mirroring and select the Apple TV. In
+Marina, select **Work mode** to show current Hermes tool activity and
+scheduled jobs beside the conversation. Your window keeps its current size. Using the TV as an extended
+display lets you move Marina to the TV while continuing to use the Mac
+screen. To display the standalone ChatGPT or Claude app, move that window
+onto the extended display or mirror its window or screen from macOS.
+Marina tracks the runs started in its own chat and the Hermes jobs it
+queries. Subscription sign-in does not give it a feed of the other apps'
+private conversations.
+
+### Resizing Work mode
+
+Drag the vertical divider between the chat and the right panel. Double-click
+to reset the current tab. The focused divider also accepts arrow keys,
+Shift + arrow for larger steps, Home or End for the limits, and Enter to
+reset. Activity, Browser and VM remember their widths separately. On small
+windows the panel temporarily narrows to leave room for chat. The native
+web page is hidden during the drag and returns on release.
+
+### Live browser and VM
+
+Open **Work mode** and select **Browser** or **VM**. Both run in embedded
+WebKit views. Use the corner icon to expand a view within the window and
+press it again to return to split view. Switching tabs preserves the session.
+The × button closes the view. Sites that require popups may need a separate
+browser. Search terms in the Browser address field go to DuckDuckGo.
+
+An ordinary web page is interactive for you. To watch an agent browser, open
+the live viewer URL from the browser service attached to Hermes. A separate
+copy of the destination URL will not mirror the agent's clicks. Only open
+trusted viewers. The app does not save URLs between launches. WebKit may
+retain website cookies and site data.
+
+To watch and direct a VM, first create a dedicated guest with a desktop,
+SSH access, a noVNC console on guest loopback port 6080, and a Hermes
+gateway on guest loopback port 8642 with its own key. Configure the same
+model routes as the Mac on that gateway. Enable the guest's approved
+computer-use tools in the same graphical login shown by noVNC. For browser
+work visible on the console use a headed browser on that display. A headless
+browser needs its own live viewer. A hypervisor console alone provides
+viewing and manual input only.
+
+1. Run `bash "$HOME/marina/desktop/connect-vm.sh" user@guest-host` with
+   your SSH destination. Verify the host and leave the terminal open.
+2. In **VM**, enter `http://127.0.0.1:16080/vnc.html` and sign in.
+3. In **Settings**, enter the VM Hermes key, choose **VM via local tunnel**,
+   and save. Confirm the **VM agent** indicator before sending a task. Chat
+   history, requests and jobs now target the guest on local port 18642.
+   The Mac voice bridge still handles spoken replies. Select **This Mac**
+   to switch back. Closing the tunnel does not switch hosts.
+4. Optionally enable **Show open viewers during matching tool activity**.
+   This brings forward a previously opened view when a matching tool name
+   arrives in the stream. It cannot verify the viewer belongs to that run.
+   To test, ask the guest to open a blank text document and type a short
+   phrase. Confirm it appears in the console. Stop the tunnel with Ctrl+C.
+
+The installer provisions the Mac keys only. After a locally signed update,
+re-enter the guest key in Settings if needed. The guest key is separate
+from the Mac key and is never sent to a viewer URL.
+
+### Attachments and folders
+
+The desktop composer supports PNG, JPEG, WebP and GIF images, UTF-8 files,
+PDFs with selectable text, DOCX and RTF. It extracts document text locally
+and sends text and images to Hermes with the message. Use **+** in the composer to choose
+**Files or images** or **Folder**. Use the folder icon
+next to Chats to create a chat folder, then use the conversation's folder
+selector to move it. Chat folders are stored on this Mac.
+
+On iPhone, set the HTTPS Tailscale dashboard address in Settings and open
+**Hermes workspace** from Marina's menu. This opens the dashboard sign-in
+within the app. The current bridge still handles iPhone avatar chat, voice
+and Watch features.
+
+## Spotify on the room Echo
+
+Link Spotify to the Echo in Alexa, then add the Spotify integration in Home
+Assistant with the Spotify developer app and the redirect URI
+`https://my.home-assistant.io/redirect/oauth`. Start Spotify on the Echo once
+so Home Assistant can see it in the Spotify media player's `source_list`.
+
+In `/Users/agent/.hermes/marina-home.json`, set `spotify_entity` to the
+Spotify media player's entity ID and `spotify_source` to the Echo name
+as Home Assistant reports it. Put the rotated Home Assistant token in the
+configured token file, readable only by `agent`. Spotify search needs the
+client ID and a separate mode-600 Spotify client secret file. Spotify links
+work with the Home Assistant integration even without search credentials.
+
+To support room voice commands, deploy `server/marina_server.py`,
+`server/process/home_assistant.py` and the changed `home.py` and
+`registry.py` under `server/process/tools/` to the bridge. Set the Spotify
+fields under its existing `home_assistant:` block, then restart Marina
+there. Spotify uses the same physical Echo via Spotify Connect. Marina's
+voice uses the existing lab2 Bluetooth connection. Test whether your Echo
+switches cleanly between those audio sources.
+
+## Deployment checks
+
+- Send a real Hermes chat, reopen the conversation, then switch from Qwen4
+  to a signed-in subscription model.
+- Select a video with the LG remote and verify Apple TV playback on HDMI 3.
+- Ask Marina to turn on the lamp. Try both wake-word patterns from the
+  original handoff and play and pause a Spotify track on the Echo.
+- Confirm desktop and phone access before retiring the old Annex wrapper
+  or changing the existing services. Router reservations, GitHub identity
+  and account sign-ins remain owner-side actions. Keep the VM snapshots
+  until the live checks pass.

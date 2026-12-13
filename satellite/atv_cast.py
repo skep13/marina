@@ -10,6 +10,7 @@ playlist (video and sound together), and pyatv tells the Apple TV to play it.
     GET  /status
     GET  /search?q=...      YouTube results for the picker page
     GET  /                  the picker page (open /?key=<token> once per device)
+    GET  /tv                large picker with directional remote navigation
     GET  /hls/<name>.m3u8   (no token: the Apple TV fetches it)
 
 Signed in to YouTube when /etc/atv-cast/youtube-cookies.txt (a browser's
@@ -41,6 +42,8 @@ loop = asyncio.new_event_loop()
 state = {"title": None, "since": None, "task": None, "atv": None}
 # Playlists made for the Apple TV, by a random name it fetches without a token.
 playlists = {}
+HA_URL = "http://192.168.1.234"
+TV_ENTITY = "media_player.lg_webos_tv_uk6300plb"
 SELF = ""   # http://<this host>:<port>, set in main
 MAX_HEIGHT = 1080
 COOKIES = "/etc/atv-cast/youtube-cookies.txt"
@@ -170,6 +173,25 @@ def call(coro, timeout=30):
 
 class Handler(BaseHTTPRequestHandler):
     token = ""
+    ha_token_file = None
+
+    def _switch_input(self):
+        if self.ha_token_file is None:
+            return False
+        try:
+            token = self.ha_token_file.read_text().strip()
+            if not token:
+                return False
+            request = urllib.request.Request(
+                HA_URL + "/api/services/media_player/select_source",
+                data=json.dumps({"entity_id": TV_ENTITY, "source": "HDMI 3"}).encode(),
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(request, timeout=8):
+                return True
+        except OSError as error:
+            print(f"TV input not changed: {type(error).__name__}", flush=True)
+            return False
 
     def _send(self, code, body):
         data = json.dumps(body).encode()
@@ -195,14 +217,20 @@ class Handler(BaseHTTPRequestHandler):
         key in a cookie, so a phone bookmark of / keeps working."""
         url = urlparse(self.path)
         key = (parse_qs(url.query).get("key") or [""])[0]
-        if key == self.token:
+        if secrets.compare_digest(key.encode(), self.token.encode()):
             self.send_response(303)
             self.send_header("set-cookie", f"atv={self.token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax")
-            self.send_header("location", "/")
+            self.send_header("location", url.path)
             self.end_headers()
             return
         if not self._authed(quiet=True):
-            data = b"<p style='font:16px system-ui;padding:24px'>Open the link with the key once on this device.</p>"
+            data = ("""<!doctype html><meta name="viewport" content="width=device-width">
+                <title>Marina TV access</title>
+                <body style="font:24px system-ui;background:#0b0d14;color:#eef2f8;padding:5vw">
+                <h1>Marina TV</h1><form method="post" action="/tv/access">
+                <label>TV access key <input type="password" name="key" required
+                maxlength="256" style="font:inherit"></label>
+                <button style="font:inherit">Connect</button></form></body>""").encode()
             self.send_response(401)
         else:
             data = UI.encode()
@@ -222,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return self.wfile.write(data)
         path = urlparse(self.path).path
-        if path == "/":
+        if path in ("/", "/tv"):
             return self._page()
         if not self._authed():
             return
@@ -239,6 +267,21 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
+        if self.path == "/tv/access":
+            try:
+                size = int(self.headers.get("content-length") or 0)
+                if not 0 < size <= 1024:
+                    return self._send(400, {"error": "invalid key"})
+                key = parse_qs(self.rfile.read(size).decode()).get("key", [""])[0]
+            except (UnicodeError, ValueError):
+                return self._send(400, {"error": "invalid key"})
+            if not secrets.compare_digest(key.encode(), self.token.encode()):
+                return self._send(401, {"error": "incorrect key"})
+            self.send_response(303)
+            self.send_header("set-cookie", f"atv={self.token}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax")
+            self.send_header("location", "/tv")
+            self.end_headers()
+            return
         if not self._authed():
             return
         try:
@@ -252,8 +295,9 @@ class Handler(BaseHTTPRequestHandler):
                 if "manifest" in stream or stream.endswith(".m3u8"):
                     stream = best_only(stream)
                 call(_play(title, stream))
+                switched = body.get("switch_input") is True and self._switch_input()
                 print(f"playing: {title}", flush=True)
-                return self._send(200, {"playing": title})
+                return self._send(200, {"playing": title, "switched_input": switched})
             if self.path == "/stop":
                 call(_stop())
                 return self._send(200, {"stopped": True})
@@ -271,10 +315,15 @@ def main():
     ap.add_argument("--token-file", default="/etc/atv-cast/token")
     ap.add_argument("--self-url", default="http://192.168.1.65:8790",
                     help="how the Apple TV reaches this service")
+    ap.add_argument("--ha-token-file", type=Path,
+                    help="Home Assistant token file for changing the LG to HDMI 3 from the TV picker")
     args = ap.parse_args()
     global SELF
     SELF = args.self_url.rstrip("/")
-    Handler.token = open(args.token_file).read().strip()
+    Handler.token = Path(args.token_file).read_text().strip()
+    if not Handler.token:
+        ap.error("the TV access key is empty")
+    Handler.ha_token_file = args.ha_token_file
     threading.Thread(target=loop.run_forever, daemon=True).start()
     print(f"atv-cast on :{args.port}", flush=True)
     ThreadingHTTPServer(("0.0.0.0", args.port), Handler).serve_forever()

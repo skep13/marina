@@ -233,6 +233,8 @@ SPECS += [(name, fn, lambda: apple_tv.enabled() and _allowed("apple_tv"), spec)
           for name, fn, spec in apple_tv.SPECS]
 SPECS += [(name, fn, lambda: home.enabled() and _allowed("home"), spec)
           for name, fn, spec in home.SPECS]
+_spotify_name, _spotify_fn, _spotify_spec = home.MUSIC_SPEC
+SPECS.append((_spotify_name, _spotify_fn, lambda: home.music_enabled() and _allowed("home"), _spotify_spec))
 
 
 def _mac_allowed():

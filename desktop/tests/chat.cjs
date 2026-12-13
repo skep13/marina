@@ -1,0 +1,248 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+class Element {
+  constructor(tag = 'div') {
+    this.tag = tag;
+    this.children = [];
+    this.attributes = {};
+    this.classes = new Set();
+    this.classList = {
+      contains: (name) => this.classes.has(name),
+      add: (name) => this.classes.add(name),
+      remove: (name) => this.classes.delete(name),
+      toggle: (name, enabled) => enabled ? this.classes.add(name) : this.classes.delete(name),
+    };
+    this.style = { setProperty: (name, value) => { this.style[name] = value; } };
+    this.dataset = {};
+    this.events = {};
+    this.value = '';
+    this.hidden = false;
+    this._text = '';
+  }
+  set textContent(text) { this._text = String(text); this.children = []; }
+  get textContent() { return this._text + this.children.map((child) => child.textContent).join(''); }
+  get childElementCount() { return this.children.length; }
+  append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+  replaceChildren(...children) { this.children = []; this._text = ''; this.append(...children); }
+  querySelectorAll(selector) {
+    return this.children.flatMap((child) => [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)]);
+  }
+  addEventListener(name, fn) { this.events[name] = fn; }
+  setAttribute(key, value) { this.attributes[key] = value; }
+  setPointerCapture(id) {this.captured = id;}
+  focus() {}
+  blur() {}
+  getBoundingClientRect() {return {x:400,y:150,width:800,height:650}}
+  showModal() { this.open = true; }
+  close() { this.open = false; }
+}
+const html = fs.readFileSync('desktop/dist/index.html', 'utf8');
+assert(!html.includes('<iframe'));
+const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([,id]) => [id,new Element()]));
+const get = (id) => elements.get(id);
+get('composer').parentElement = new Element();
+get('inspector').parentElement = new Element();
+get('inspector').hidden = true;
+get('upload-options').hidden = true;
+const tabs = ['activity','browser','vm'].map((name) => Object.assign(new Element('button'), {dataset: {panel:name}}));
+const views = tabs.map((tab) => Object.assign(new Element(), {dataset: {view:tab.dataset.panel}}));
+const forms = ['browser','vm'].map((surface) => Object.assign(new Element('form'), {
+  dataset: {surface}, elements: {address:new Element()}, nextElementSibling:new Element(),
+}));
+const memory = new Map();
+const calls = [];
+let rpc;
+class Channel {}
+class Option extends Element {
+  constructor(label, value) { super('option'); this.textContent = label; this.value = value; }
+}
+const session = {id:'marina-test',title:'Smoke chat'};
+const context = {
+  document: {
+    addEventListener(){},
+    getElementById:get, createElement:(type)=>new Element(type), createDocumentFragment:()=>new Element(),
+    createTextNode:(text)=>Object.assign(new Element('text'),{textContent:text}),
+    querySelectorAll:(selector)=>({'[data-panel]':tabs,'[data-view]':views,'[data-surface]':forms}[selector]||[]),
+  },
+  navigator:{clipboard:{writeText:async text=>memory.set('copied',text)}},
+  setTimeout(){}, getComputedStyle:()=>({lineHeight:'24px'}),
+  window: { addEventListener(){}, innerWidth:1210, __TAURI__: { core: {invoke:(name,data)=>rpc(name,data),Channel} } },
+  Option, crypto:require('node:crypto').webcrypto,
+  localStorage:{removeItem:key=>memory.delete(key),getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)},
+  setInterval(){},
+  readAttachments:async()=>({next:[{kind:'text',name:'project/brief.md',data:'test file'}],errors:[]}),
+};
+rpc = async (command, args) => {
+  calls.push([command,args]);
+  if (command === 'credentials') return {hermes:true, voice:false, guest:true};
+  if (command === 'read_hermes') return {
+    capabilities:{}, sessions:{sessions:[session]}, jobs:{jobs:[{name:'Backup',running:true}]},
+    messages:{messages:[{role:'assistant',content:'Saved result'}]},
+  }[args.resource];
+  if (command === 'stream_chat') {
+    for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','', 'data: {"choices":[{"delta":{"content":"**Updated**"}}]}','',
+      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}','','data: [DONE]','']) args.events.onmessage(line);
+  }
+};
+vm.runInNewContext(fs.readFileSync('desktop/dist/chat.js','utf8').replace(/^import.*\n/,''),context);
+const event = {preventDefault(){}};
+(async () => {
+  await new Promise(setImmediate);
+  assert.equal(get('activity').textContent,'Ready');
+  assert.deepEqual(get('models').children.map((entry)=>entry.textContent),['Gemma','Claude','ChatGPT','Qwen4','Qwen4 Abliterated']);
+  await get('chats').children[0].events.click();
+  assert.equal(get('messages').children[0].children[1].textContent,'Saved result');
+  get('folder-name').value = 'House';
+  get('folder-form').onsubmit(event);
+  get('chat-folder').value = get('chat-folder').children[1].value;
+  get('chat-folder').onchange();
+  assert.equal(get('chats').children[0].children[0].textContent,'House');
+  assert(!html.includes('panel-toggle') && !html.includes('data-open='));
+  for (const kind of ['files','folder']) {
+    let clicked = false;
+    get(kind==='files'?'file-input':'folder-input').click=()=>{clicked=true;};
+    get('attach').onclick();
+    assert(!get('upload-options').hidden);
+    get('attach-'+kind).onclick();
+    assert(clicked && get('upload-options').hidden);
+  }
+  get('attach').onclick();
+  get('upload').onkeydown({key:'Escape'});
+  assert(get('upload-options').hidden);
+  get('folder-input').onchange({target:{files:[{}],value:'unused'}});
+  await new Promise(setImmediate);
+  assert(get('attachments').textContent.includes('project/brief.md'));
+  get('prompt').value = 'Review it';
+  get('models').value = 'qwen4_abliterated';
+  await get('composer').events.submit(event);
+  const sent = calls.find(([name])=>name==='stream_chat')[1];
+  assert.equal(sent.selection,'qwen4_abliterated');
+  assert.equal(sent.attachments[0].name,'project/brief.md');
+  assert.equal(get('messages').children.at(-1).children[1].textContent,'Updated');
+  get('toggle').onclick();
+  assert(get('sidebar').hidden);
+  get('toggle').onclick();
+  assert(!get('sidebar').hidden);
+  get('prompt').scrollHeight=250;
+  get('prompt').oninput();
+  assert.equal(get('prompt').rows,8);
+  await get('messages').children.at(-1).children[2].onclick();
+  assert.equal(memory.get('copied'),'**Updated**');
+  assert(sent.message.includes('Echo Dot'));
+  assert(!memory.has('marina.context.v1.mac'), 'file turn should not be saved');
+  const sendText = async text => {
+    get('prompt').value = text;
+    await get('composer').events.submit(event);
+    return calls.filter(([name])=>name==='stream_chat').at(-1)[1];
+  };
+  await sendText('Remember that the test server uses staging');
+  await sendText('Todo: Review the layout');
+  await get('new').onclick();
+  for (const choice of get('models').children) {
+    get('models').value = choice.value;
+    const request = await sendText('What remains?');
+    assert.equal(request.selection,choice.value);
+    assert(request.message.includes('the test server uses staging'));
+    assert(request.message.includes('Review the layout'));
+    assert.equal(context.fromHistory(request.message).text, 'What remains?');
+    assert.equal(context.fromHistory([{text:request.message}]).text, 'What remains?');
+  }
+  get('models').value = 'claude';
+  await sendText('Wake handling updated');
+  get('models').value = 'chat_gpt';
+  await sendText('Desktop sign-in updated');
+  get('models').value = 'gemma';
+  for (let i = 0; i < 6; i++) await sendText('Follow-up ' + i);
+  const carried = context.withContext('Continue');
+  assert(carried.includes('Wake handling updated') && carried.includes('Desktop sign-in updated'));
+  assert(carried.includes('9452b3a') && carried.includes('desktop/connect-vm.sh'));
+  assert(!context.contextState().recent.includes('Wake handling updated'));
+  get('memory').onclick();
+  assert(get('memory-claude').value.includes('Wake handling updated'));
+  assert(get('memory-chat_gpt').value.includes('Desktop sign-in updated'));
+  get('memory-cancel').onclick();
+  const snapshot = memory.get('marina.context.v1.mac');
+  assert.equal(JSON.parse(snapshot).recent.split('\n').length,5);
+  await sendText('password: test-only');
+  assert.equal(memory.get('marina.context.v1.mac'),snapshot);
+  get('memory').onclick();
+  get('memory-enabled').checked = false;
+  get('memory-form').onsubmit(event);
+  assert.equal((await sendText('Private')).message, 'Private');
+  assert(!memory.get('marina.context.v1.mac').includes('Private'));
+  for (const provider of ['claude','chatgpt']) {
+    await get('login-'+provider).onclick();
+    assert.equal(calls.at(-1)[0], 'sign_in');
+    assert.equal(calls.at(-1)[1].provider, provider);
+  }
+  get('work-mode').onclick();
+  await new Promise(setImmediate);
+  assert.equal(get('jobs').children[0].textContent,'Backup · running');
+  assert(!calls.some(([name])=>name==='fullscreen'));
+  assert(!html.includes('eyes-room') && html.includes('workspace panel-hidden'));
+  const splitter = get('splitter');
+  for (const total of [638,650,800,968,1120,1440,1920]) {
+    for (const tab of ['activity','browser','vm']) {
+      const {preferred, maximum, minimum} = context.splitLimits(total,tab);
+      assert(minimum <= maximum);
+      assert(total-12-maximum >= Math.min(470,Math.floor((total-12)*.49)));
+      assert(preferred <= total/2);
+    }
+  }
+  splitter.onpointerdown({button:0, pointerId:3, clientX:500});
+  splitter.onpointermove({pointerId:3,clientX:465});
+  splitter.onpointerup({pointerId:3});
+  assert.equal(memory.get('marina.width.activity'),'264');
+  tabs[2].onclick();
+  assert.equal(get('layout').style['--panel-width'],'370px');
+  splitter.onkeydown({...event,key:'ArrowRight'});
+  assert.equal(get('layout').style['--panel-width'],'354px');
+  tabs[0].onclick();
+  assert.equal(get('layout').style['--panel-width'],'264px');
+  tabs[2].onclick();
+  assert.equal(get('layout').style['--panel-width'],'354px');
+  splitter.ondblclick();
+  assert.equal(get('layout').style['--panel-width'],'370px');
+  forms[1].elements.address.value = 'https://console.example.test';
+  await forms[1].onsubmit(event);
+  assert.equal(calls.at(-1)[0], 'workspace');
+  assert.equal(calls.at(-1)[1].action,'navigate');
+  assert.equal(calls.at(-1)[1].surface,'vm');
+  get('work-mode').onclick();
+  assert(get('inspector').hidden);
+  get('work-mode').onclick();
+  assert(!get('inspector').hidden);
+  assert(views[0].hidden && !views[2].hidden);
+  await new Promise(setImmediate);
+  get('expand').onclick();
+  await new Promise(setImmediate);
+  assert(get('layout').classes.has('expanded'));
+  tabs[1].onclick();
+  await new Promise(setImmediate);
+  assert.equal(calls.at(-1)[1].action,'hide');
+  forms[0].elements.address.value='a search';
+  await forms[0].onsubmit(event);
+  assert.equal(calls.at(-1)[1].address,'https://duckduckgo.com/?q=a%20search');
+  forms[0].elements.address.value='javascript:alert(1)';
+  await forms[0].onsubmit(event);
+  assert(!forms[0].nextElementSibling.hidden);
+  assert.equal(calls.at(-1)[1].address,'https://duckduckgo.com/?q=a%20search');
+  await get('settings').onclick();
+  get('target').value='guest';
+  get('follow').checked=true;
+  await get('settings-form').onsubmit({...event,submitter:new Element()});
+  assert.equal(calls.at(-1)[1].guest,true);
+  assert.equal(sent.guest,false);
+  get('prompt').value='Use the guest';
+  await get('composer').events.submit(event);
+  assert.equal(calls.filter(([name])=>name==='stream_chat').at(-1)[1].guest,true);
+  assert(!views[2].hidden);
+  assert(!calls.filter(([name])=>name==='stream_chat').at(-1)[1].message.includes('staging'));
+  assert(memory.get('marina.context.v1.guest').includes('Use the guest'));
+  get('memory').onclick();
+  get('memory-clear').onclick();
+  get('memory-form').onsubmit(event);
+  assert.equal(context.withContext('Clean'),'Clean');
+  console.log('Passed desktop checks for the cross-model handoffs, memory isolation, chat, uploads, resizable Work mode and VM launch.');
+})().catch((error)=>{console.error(error);process.exitCode=1;});

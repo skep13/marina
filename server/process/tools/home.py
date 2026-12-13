@@ -14,6 +14,7 @@ import urllib.request
 from pathlib import Path
 
 from process.config import load_config
+from process.home_assistant import Home, SPOTIFY_TYPES, spotify_media, spotify_search
 
 _cfg = load_config().get("home_assistant") or {}
 URL = str(_cfg.get("url") or "").rstrip("/")
@@ -39,10 +40,43 @@ def _call(method, path, body=None, timeout=30):
         return json.loads(r.read() or b"null")
 
 
+_LIGHT_WORDS = [  # what was said -> which lights
+    (r"\b(?:lamp|bulb|wiz)\b", ["light.lamp"]),
+    (r"\b(?:rgb|led|leds|strip|govee)\b", ["light.led_strip"]),
+    (r"\b(?:lights|both)\b", ["light.lamp", "light.led_strip"]),
+]
+_DIMMER = r"\b(?:dim|dimmer|darker|lower|down|less bright)\b"
+_BRIGHTER = r"\b(?:brighter|brighten|lighter|up|more bright)\b"
+
+
+def _relative_brightness(command):
+    """'dim the lamp', 'make the strip brighter': HA's own sentences only take
+    exact levels, so step it by 25% here. None when it isn't that."""
+    import re
+    t = command.lower()
+    if re.search(r"\b\d+\s*(?:%|percent)", t):
+        return None
+    step = -25 if re.search(_DIMMER, t) else 25 if re.search(_BRIGHTER, t) else 0
+    if not step or "volume" in t or "tv" in t:
+        return None
+    lights = next((ids for rx, ids in _LIGHT_WORDS if re.search(rx, t)), None)
+    if not lights:
+        return None
+    _call("POST", "/api/services/light/turn_on",
+          {"entity_id": lights, "brightness_step_pct": step})
+    return f"Done: {'dimmed' if step < 0 else 'brightened'} by a quarter."
+
+
 def home_control(command):
     command = str(command or "").strip()
     if not command:
         return "Say what to do."
+    try:
+        stepped = _relative_brightness(command)
+        if stepped:
+            return stepped
+    except Exception as e:
+        return f"Home Assistant isn't answering ({type(e).__name__})."
     try:
         out = _call("POST", "/api/conversation/process",
                     {"text": command, "language": "en",
@@ -79,10 +113,44 @@ def home_status():
     return "\n".join(lines) or "No devices."
 
 
+def music_enabled():
+    return enabled() and bool(_cfg.get("spotify_entity"))
+
+
+def spotify_music(action, media=None, query=None, kind="track"):
+    if action not in ("status", "search", "play", "pause", "resume", "next", "previous"):
+        return "Choose a supported Spotify action."
+    try:
+        if action == "search":
+            if not query or kind not in SPOTIFY_TYPES:
+                return "Give a Spotify search query and media type."
+            return json.dumps(spotify_search(_cfg, query, kind), ensure_ascii=False)
+        target = spotify_media(media or "") if action == "play" else None
+        result = Home(_cfg).control(action, target)
+        return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+    except urllib.error.HTTPError as error:
+        return f"Spotify request failed with HTTP {error.code}."
+    except (OSError, ValueError, KeyError) as error:
+        return f"Spotify request failed: {error}."
+
+
+MUSIC_SPEC = ("spotify_music", spotify_music, {
+    "description": "Search Spotify, play a Spotify URI or link, or control playback on "
+                   "Jacob's Echo Dot. For a song name, search first, then play a matching URI. "
+                   "Playback is restricted to the configured room Echo.",
+    "parameters": {"type": "object", "properties": {
+        "action": {"type": "string", "enum": ["status", "search", "play", "pause", "resume", "next", "previous"]},
+        "media": {"type": "string", "description": "Spotify URI or link for play."},
+        "query": {"type": "string", "description": "Song, artist or playlist to find."},
+        "kind": {"type": "string", "enum": list(SPOTIFY_TYPES), "description": "Type to search, track by default."}
+    }, "required": ["action"]},
+})
+
+
 SPECS = [
     ("home_control", home_control, {
-        "description": "Control things in the house: lights (the LED strip, the WiZ "
-                       "light), the LG TV, speakers. Write the command plainly, like "
+        "description": "Control things in the house: lights ('the lamp', 'the RGB strip', "
+                       "'the lights' for both), the LG TV, speakers. Write the command plainly, like "
                        "'turn off the LED strip', 'set the lights to purple', 'turn the "
                        "TV volume down', 'switch the TV to HDMI 3'. Always use this "
                        "when they ask you to change something at home; never say you "

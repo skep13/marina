@@ -54,13 +54,32 @@
     transition: all .2s; pointer-events: none; max-width: 90vw; }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .toast.bad { border-color: var(--red); color: var(--red); }
+  .browse { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+  .tv { font-size: 24px; font-size: clamp(18px, 1.9vw, 32px); }
+  .tv header, .tv main { padding: 18px 4vw; }
+  .tv h1 { font-size: 1.25em; }
+  .tv input[type=search], .tv button { font-size: inherit; }
+  .tv .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; }
+  .tv .meta, .tv .dur { font-size: .75em; }
+  .tv button:focus, .tv input:focus { outline: 3px solid var(--blue); outline-offset: 4px; }
+  .tv .card:focus .thumb { box-shadow: 0 0 0 4px var(--blue); }
+  .tv .toast { z-index: 3; }
+  @supports not (display: grid) {
+    .grid { display: flex; flex-wrap: wrap; margin: -8px; }
+    .grid .card { width: calc(50% - 16px); margin: 8px; }
+    .tv .grid .card { width: calc(33.33% - 24px); margin: 12px; }
+  }
+  @supports not (aspect-ratio: 16 / 9) {
+    .thumb { height: 0; padding-bottom: 56.25%; }
+    .thumb img { position: absolute; top: 0; left: 0; }
+  }
 </style>
 </head>
 <body>
 <header>
   <div class="top"><h1>Marina <span>· TV</span></h1></div>
   <form id="f">
-    <input type="search" id="q" placeholder="Search YouTube" autocomplete="off" enterkeyhint="search">
+    <input type="search" id="q" aria-label="Search YouTube" placeholder="Search YouTube" autocomplete="off" enterkeyhint="search">
     <button class="primary" type="submit">Search</button>
   </form>
   <div class="now" id="now">
@@ -70,13 +89,56 @@
   </div>
 </header>
 <main>
+  <nav class="browse" id="browse" aria-label="Browse YouTube">
+    <button type="button" class="ghost" data-query="new music videos">Music</button>
+    <button type="button" class="ghost" data-query="live news">Live news</button>
+    <button type="button" class="ghost" data-query="latest movie trailers">Trailers</button>
+  </nav>
   <div class="grid" id="grid"></div>
   <div class="msg" id="msg">Search for something to put on the Apple TV.</div>
 </main>
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status"></div>
 <script>
 const $ = (id) => document.getElementById(id);
 const grid = $("grid"), msg = $("msg");
+const tv = location.pathname === "/tv";
+if (tv) document.documentElement.classList.add("tv");
+let searchVersion = 0;
+let playbackPending = false;
+
+if (tv) document.addEventListener("keydown", (event) => {
+  const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  const direction = directions[event.key] ||
+    ({ 37: directions.ArrowLeft, 38: directions.ArrowUp, 39: directions.ArrowRight, 40: directions.ArrowDown })[event.keyCode];
+  if (!direction || (event.target === $("q") && !direction[1])) return;
+  const [dx, dy] = direction;
+  const current = document.activeElement;
+  const items = Array.from(document.querySelectorAll("button:not([disabled]), input"));
+  if (!items.includes(current)) {
+    event.preventDefault();
+    $("q").focus();
+    return;
+  }
+  const center = (el) => {
+    const r = el.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  };
+  const [x, y] = center(current);
+  let best = null, score = Infinity;
+  for (const candidate of items) {
+    if (candidate === current || !candidate.getClientRects().length) continue;
+    const [cx, cy] = center(candidate);
+    const distance = (cx - x) * dx + (cy - y) * dy;
+    if (distance < 10) continue;
+    const lateral = Math.abs(dy ? cx - x : cy - y);
+    const cost = distance + lateral * 3;
+    if (cost < score) { best = candidate; score = cost; }
+  }
+  if (best) {
+    event.preventDefault();
+    best.focus();
+  }
+});
 
 function toast(text, bad) {
   const t = $("toast");
@@ -84,19 +146,22 @@ function toast(text, bad) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.className = "toast"), 3000);
 }
 
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} :
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
-  return data;
+function api(path, body) {
+  const options = body === undefined ? {} :
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
+  options.credentials = "same-origin";
+  return fetch(path, options).then((response) => response.json().catch(() => ({})).then((data) => {
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  }));
 }
 
 function dur(s) {
   if (!s) return "";
   s = Math.round(s);
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
-  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  const pad = (n) => ("0" + n).slice(-2);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = pad(s % 60);
+  return h ? `${h}:${pad(m)}:${sec}` : `${m}:${sec}`;
 }
 
 function views(n) {
@@ -106,11 +171,12 @@ function views(n) {
   return n + " views";
 }
 
-async function search(q) {
+function search(q) {
+  const version = ++searchVersion;
   grid.innerHTML = ""; msg.style.display = ""; msg.textContent = "Searching…";
   try { history.replaceState(null, "", "?q=" + encodeURIComponent(q)); } catch {}
-  try {
-    const { results } = await api("/search?q=" + encodeURIComponent(q));
+  return api("/search?q=" + encodeURIComponent(q)).then(({ results }) => {
+    if (version !== searchVersion) return;
     if (!results.length) { msg.textContent = "Nothing found."; return; }
     msg.style.display = "none";
     for (const v of results) {
@@ -125,38 +191,58 @@ async function search(q) {
       b.onclick = () => play(v, b);
       grid.appendChild(b);
     }
-  } catch (e) { msg.textContent = "Search failed: " + e.message; }
+    if (tv && grid.firstElementChild) grid.firstElementChild.focus();
+  }).catch((error) => {
+    if (version === searchVersion) msg.textContent = "Search failed: " + error.message;
+  });
 }
 
-async function play(v, card) {
+function play(v, card) {
+  if (playbackPending) return;
+  playbackPending = true;
   card.classList.add("sending");
-  try {
-    const r = await api("/play", { url: "https://www.youtube.com/watch?v=" + v.id });
-    toast("Playing on the TV");
+  api("/play", { url: "https://www.youtube.com/watch?v=" + v.id, switch_input: tv }).then((r) => {
+    toast(tv && !r.switched_input ? "Select HDMI 3 on the LG remote." : "Playing on the TV");
     showNow(r.playing);
-  } catch (e) { toast("Couldn't play: " + e.message, true); }
-  card.classList.remove("sending");
+  }).catch((error) => {
+    toast("Couldn't play: " + error.message, true);
+  }).then(() => {
+    card.classList.remove("sending");
+    playbackPending = false;
+  });
 }
 
 function showNow(title) {
-  $("now").classList.toggle("on", !!title);
+  if (title) $("now").classList.add("on");
+  else $("now").classList.remove("on");
   $("nowt").innerHTML = title ? "Now playing <b></b>" : "";
   if (title) $("nowt").querySelector("b").textContent = title;
 }
 
-$("stop").onclick = async () => {
-  try { await api("/stop", {}); showNow(null); toast("Stopped"); } catch (e) { toast(e.message, true); }
+$("stop").onclick = () => {
+  api("/stop", {}).then(() => {
+    showNow(null);
+    toast("Stopped");
+  }).catch((error) => toast(error.message, true));
 };
+
+for (const button of Array.from($("browse").querySelectorAll("button"))) {
+  button.onclick = () => {
+    $("q").value = button.dataset.query;
+    search(button.dataset.query);
+  };
+}
 
 $("f").onsubmit = (e) => { e.preventDefault(); const q = $("q").value.trim(); if (q) { $("q").blur(); search(q); } };
 
-async function poll() {
-  try { showNow((await api("/status")).playing); } catch {}
+function poll() {
+  api("/status").then((data) => showNow(data.playing)).catch(() => {});
 }
 poll(); setInterval(poll, 5000);
 
 const start = new URLSearchParams(location.search).get("q");
 if (start) { $("q").value = start; search(start); }
+else if (tv) $("browse").querySelector("button").focus();
 </script>
 </body>
 </html>

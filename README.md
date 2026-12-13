@@ -2,6 +2,8 @@
 
 # Marina
 
+[Marina on Hermes for macOS, Work mode and TV setup](docs/DESKTOP.md).
+
 **An anime companion who lives on your desktop.**
 Talk to her out loud or type. She answers in her own voice, lip syncs, and acts out what she says.
 

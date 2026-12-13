@@ -627,7 +627,31 @@ WORK_TOP_K = int(_llm.get("work_top_k", 20))
 WORK_TOP_P = float(_llm.get("work_top_p", 0.8))
 
 
+# Set while a spoken reply is being made (a speaker in the house): short
+# thinking before tool steps, no swapping to a work model, and at most two
+# rounds of tools, so a voice answer comes in seconds, not minutes.
+_VOICE = threading.local()
+VOICE_TOOL_ROUNDS = 2
+VOICE_TOOLS = {"home_control", "home_status", "play_on_tv", "stop_tv", "spotify_music",
+               "set_timer", "set_reminder", "list_reminders", "cancel_reminder",
+               "add_to_list", "read_list", "remove_from_list", "weather",
+               "web_search", "remember", "forget"}
+
+
+def voice_mode(on=True):
+    _VOICE.on = on
+
+
+def _voice():
+    return getattr(_VOICE, "on", False)
+
+
 def _work_settings():
+    if _voice():
+        return {"temperature": WORK_TEMPERATURE, "top_p": WORK_TOP_P, "frequency_penalty": 0.0,
+                "max_tokens": 1024,
+                "extra_body": {"top_k": WORK_TOP_K, "repeat_penalty": 1.0,
+                               "chat_template_kwargs": {"enable_thinking": True}}}
     extra = {"top_k": WORK_TOP_K, "repeat_penalty": 1.0}
     if WORK_THINKING:
         extra["chat_template_kwargs"] = {"enable_thinking": True}
@@ -804,13 +828,37 @@ def _after_reasoning(text):
     return text.rsplit("</think>", 1)[-1] if "</think>" in text else text
 
 
-_LIKE_A_CALL = re.compile(r"\{|<tool_call|<function|```(?:json)?\s*\{")
+_LIKE_A_CALL = re.compile(r"\{|<tool_call|<function|```(?:json)?\s*\{|<\|tool_call|call:\w+\s*\{")
+# Gemma writes calls as call:name{key:<|"|>value<|"|>, n:3}, sometimes as text.
+_GEMMA_CALL = re.compile(r"call:\s*([A-Za-z_][\w]*)\s*\{(.*)\}", re.S)
+_GEMMA_ARG = re.compile(r"(\w+)\s*:\s*(?:<\|\"\|>(.*?)<\|\"\|>|\"([^\"]*)\"|'([^']*)'|([^,}]+))", re.S)
+
+
+def _gemma_call_in_text(text, offer):
+    m = _GEMMA_CALL.search(text or "")
+    if not offer or not m:
+        return None
+    name = m.group(1)
+    if name not in {t["function"]["name"] for t in offer}:
+        return None
+    args = {}
+    for a in _GEMMA_ARG.finditer(m.group(2)):
+        value = next(g for g in a.groups()[1:] if g is not None).strip()
+        if re.fullmatch(r"-?\d+(?:\.\d+)?", value):
+            value = float(value) if "." in value else int(value)
+        elif value in ("true", "false"):
+            value = value == "true"
+        args[a.group(1)] = value
+    return {"id": "", "name": name, "arguments": json.dumps(args)}
 
 
 def _call_in_text(text, offer):
     """The tool call a reply is, when the model wrote one out as text
     ({"name": ..., "arguments": ...}) instead of making it. None unless the
     whole reply is exactly that and names a tool she has."""
+    gemma = _gemma_call_in_text(text, offer)
+    if gemma:
+        return gemma
     body = re.sub(r"^```(?:json)?|```$|</?tool_call>", "", text.strip(), flags=re.M).strip()
     if not offer or not body.startswith("{"):
         return None
@@ -907,10 +955,14 @@ def _stream(user_input=None, extra_system=None, use_tools=True, history=None):
 
     messages = [system] + _bare(history)
     offer = tools.definitions() if (use_tools and _tools_supported) else None
+    if offer and _voice():
+        # A speaker only needs the house and everyday tools; forty tool
+        # descriptions make every spoken answer slow.
+        offer = [t for t in offer if t["function"]["name"] in VOICE_TOOLS] or None
 
-    rounds = _tool_rounds()
-    route = route_for(user_input) if offer else None
-    if offer and user_input is not None and sticky_route():
+    rounds = min(_tool_rounds(), VOICE_TOOL_ROUNDS) if _voice() else _tool_rounds()
+    route = route_for(user_input) if (offer and not _voice()) else None
+    if offer and user_input is not None and sticky_route() and not _voice():
         route = sticky_route()   # still loaded from the last job: no swap back
     if route:
         print(f"[llm] work on this goes to {route['model']}", flush=True)

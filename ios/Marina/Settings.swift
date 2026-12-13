@@ -17,6 +17,19 @@ enum Settings {
         set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "bridgeURL") }
     }
 
+    static var hermesDashboardURL: String {
+        get { UserDefaults.standard.string(forKey: "hermesDashboardURL") ?? "" }
+        set { UserDefaults.standard.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        forKey: "hermesDashboardURL") }
+    }
+
+    static func validatedDashboardURL(_ value: String) -> URL? {
+        guard let components = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+              components.scheme == "https", let host = components.host,
+              !host.isEmpty, components.user == nil, components.password == nil else { return nil }
+        return components.url
+    }
+
     static var voiceOn: Bool {
         get { UserDefaults.standard.object(forKey: "voiceOn") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "voiceOn") }

@@ -834,6 +834,14 @@ def clip_say(body: ClipIn):
     return StreamingResponse(stream(), media_type="application/x-ndjson")
 
 
+if openai_api.enabled():
+    @app.post("/v1/marina/speech")
+    def marina_speech(body: ClipIn):
+        if not body.text.strip() or len(body.text) > 8000:
+            return JSONResponse({"error": "Expected between 1 and 8000 characters."}, status_code=400)
+        return clip_say(body)
+
+
 # Actions she has a body animation for (app/renderer/record.js ACTIONS).
 CLIP_ACTIONS = [
     "points at it", "gestures at it", "waves", "claps", "points at you", "gives a peace sign", "gives a thumbs up", "cheers",

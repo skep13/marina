@@ -64,3 +64,7 @@ voice-preview/
 # local runtime state and config backups
 state.json
 character_config.yaml.bak-*
+
+/desktop/dist/
+/desktop/src-tauri/target/
+/desktop/src-tauri/gen/

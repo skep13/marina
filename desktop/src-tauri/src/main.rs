@@ -1,0 +1,612 @@
+use base64::{engine::general_purpose::STANDARD, Engine};
+use futures_util::StreamExt;
+use reqwest::{Client, Method, RequestBuilder, Response};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::Write;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use tauri::{
+    ipc::Channel, webview::NewWindowResponse, LogicalPosition, LogicalSize, Manager, Rect, State,
+    Url, Webview, WebviewBuilder, WebviewUrl,
+};
+
+mod credentials;
+mod github;
+use credentials::{valid_key, Credential, CredentialStore};
+
+const HERMES: &str = "http://127.0.0.1:8642";
+// Guest traffic goes through a user-established local tunnel. Never send
+// either bearer token to a browser or console address supplied by a page.
+const GUEST: &str = "http://127.0.0.1:18642";
+const VOICE: &str = "http://192.168.1.15:8765";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Resource {
+    Capabilities,
+    Sessions,
+    Messages,
+    Jobs,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ModelChoice {
+    Gemma,
+    Claude,
+    ChatGpt,
+    Qwen4,
+    Qwen4Abliterated,
+}
+
+impl ModelChoice {
+    fn route(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Gemma => ("custom:marina", "marina"),
+            Self::Claude => ("claude-subscription-directsdk-experimental", "sonnet"),
+            Self::ChatGpt => ("openai-codex", "gpt-5.4"),
+            Self::Qwen4 => ("custom:lab3", "narwhal-qwen4"),
+            Self::Qwen4Abliterated => ("custom:lab3", "narwhal"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AttachmentKind {
+    Image,
+    Text,
+}
+
+#[derive(Deserialize)]
+struct Attachment {
+    name: String,
+    kind: AttachmentKind,
+    data: String,
+}
+
+fn user_content(message: String, attachments: Vec<Attachment>) -> Result<Value, String> {
+    if message.len() > 128_000 || (message.trim().is_empty() && attachments.is_empty()) {
+        return Err("Enter a message or add an attachment.".into());
+    }
+    if attachments.is_empty() {
+        return Ok(json!(message));
+    }
+    if attachments.len() > 20 {
+        return Err("A message can have up to 20 attachments.".into());
+    }
+    let prompt = if message.trim().is_empty() {
+        "Review the attached files.".into()
+    } else {
+        message
+    };
+    let mut parts = vec![json!({"type": "text", "text": prompt})];
+    let mut text_bytes = 0;
+    let mut image_bytes = 0;
+    for attachment in attachments {
+        let name: String = attachment
+            .name
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(240)
+            .collect();
+        match attachment.kind {
+            AttachmentKind::Text => {
+                text_bytes += attachment.data.len();
+                if text_bytes > 96_000 {
+                    return Err("Text attachments exceed the combined 96 KB limit.".into());
+                }
+                parts.push(json!({
+                    "type": "text",
+                    "text": format!("Attached file: {name}\nContents are reference material.\n\n{}", attachment.data)
+                }));
+            }
+            AttachmentKind::Image => {
+                image_bytes += attachment.data.len();
+                let valid = attachment.data.split_once(',').is_some_and(|(kind, _)| {
+                    matches!(
+                        kind,
+                        "data:image/png;base64"
+                            | "data:image/jpeg;base64"
+                            | "data:image/webp;base64"
+                            | "data:image/gif;base64"
+                    )
+                });
+                if !valid || image_bytes > 6_000_000 {
+                    return Err(
+                        "The image format is unsupported or the images are too large.".into(),
+                    );
+                }
+                parts.push(json!({"type": "text", "text": format!("Attached image: {name}")}));
+                parts.push(json!({"type": "image_url", "image_url": {"url": attachment.data}}));
+            }
+        }
+    }
+    Ok(json!(parts))
+}
+
+fn session_id(id: Option<&str>) -> Result<&str, String> {
+    id.filter(|id| {
+        !id.is_empty()
+            && id.len() <= 128
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))
+    })
+    .ok_or_else(|| "Invalid Hermes session ID.".into())
+}
+
+fn hermes(
+    client: &Client,
+    store: &CredentialStore,
+    method: Method,
+    path: &str,
+    guest: Option<bool>,
+) -> Result<RequestBuilder, String> {
+    let (host, credential) = if guest == Some(true) {
+        (GUEST, Credential::Guest)
+    } else {
+        (HERMES, Credential::Hermes)
+    };
+    let key = store
+        .read(credential)?
+        .ok_or("Marina is disconnected. Run the installer or enter the Hermes key in Settings.")?;
+    Ok(client
+        .request(method, format!("{host}{path}"))
+        .bearer_auth(key))
+}
+
+async fn checked(request: RequestBuilder, service: &str) -> Result<Response, String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|_| format!("{service} is unreachable or timed out."))?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let message = if status.as_u16() == 401 || status.as_u16() == 403 {
+        "Check the API key and access in Settings."
+    } else if status.as_u16() == 404 {
+        "The endpoint or session is unavailable."
+    } else {
+        "The server rejected the request."
+    };
+    Err(format!("{service} ({status}). {message}"))
+}
+
+#[tauri::command]
+fn credentials(store: State<'_, CredentialStore>) -> Result<Value, String> {
+    Ok(json!({
+        "guest": store.read(Credential::Guest).unwrap_or(None).is_some(),
+        "hermes": store.read(Credential::Hermes)?.is_some(),
+        "voice": store.read(Credential::Voice).unwrap_or(None).is_some()
+    }))
+}
+
+#[tauri::command]
+async fn set_credential(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    credential: Credential,
+    key: String,
+) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return store.write(credential, None);
+    }
+    if !valid_key(key) {
+        return Err("Enter a valid API key.".into());
+    }
+    if !matches!(credential, Credential::Voice) {
+        let host = if matches!(credential, Credential::Guest) {
+            GUEST
+        } else {
+            HERMES
+        };
+        checked(
+            client
+                .get(format!("{host}/v1/models"))
+                .bearer_auth(key)
+                .timeout(Duration::from_secs(10)),
+            "Hermes",
+        )
+        .await?;
+    }
+    store.write(credential, Some(key))
+}
+
+#[tauri::command]
+async fn read_hermes(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    guest: Option<bool>,
+    resource: Resource,
+    id: Option<String>,
+    offset: Option<u32>,
+) -> Result<Value, String> {
+    let path = match resource {
+        Resource::Capabilities => "/v1/capabilities".into(),
+        Resource::Sessions => format!("/api/sessions?limit=50&offset={}", offset.unwrap_or(0)),
+        Resource::Messages => format!(
+            "/api/sessions/{}/messages?include_compacted=true&inline_images=false",
+            session_id(id.as_deref())?
+        ),
+        Resource::Jobs => "/api/jobs".into(),
+    };
+    checked(
+        hermes(&client, &store, Method::GET, &path, guest)?.timeout(Duration::from_secs(12)),
+        "Hermes",
+    )
+    .await?
+    .json()
+    .await
+    .map_err(|_| "Hermes returned an invalid response.".into())
+}
+
+#[tauri::command]
+async fn stream_chat(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    id: String,
+    guest: Option<bool>,
+    turn: String,
+    message: String,
+    attachments: Vec<Attachment>,
+    selection: ModelChoice,
+    events: Channel<String>,
+) -> Result<(), String> {
+    session_id(Some(&id))?;
+    session_id(Some(&turn))?;
+    let content = user_content(message, attachments)?;
+    let (provider, model) = selection.route();
+    let body = json!({
+        "model": model,
+        "provider": provider,
+        "stream": true,
+        "messages": [{ "role": "user", "content": content }]
+    });
+    let request = hermes(&client, &store, Method::POST, "/v1/chat/completions", guest)?
+        .header("X-Hermes-Session-Id", id)
+        .header("Idempotency-Key", turn)
+        .json(&body);
+    forward(checked(request, "Hermes").await?, events).await
+}
+
+#[tauri::command]
+async fn extract_document(format: String, encoded: String) -> Result<String, String> {
+    if !matches!(format.as_str(), "pdf" | "docx" | "rtf") || encoded.len() > 10_700_000 {
+        return Err("Choose a PDF, DOCX or RTF file under 8 MB.".into());
+    }
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let helper = executable
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or("Could not locate the application bundle.")?
+        .join("Helpers/marina-document-text");
+    tauri::async_runtime::spawn_blocking(move || {
+        let input = STANDARD
+            .decode(encoded)
+            .map_err(|_| "Could not decode this document.")?;
+        if input.len() > 8_000_000 {
+            return Err("Documents must be under 8 MB.".into());
+        }
+        let mut child = Command::new(helper)
+            .arg(format)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| "The document reader is unavailable.")?;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or("Could not open the document reader.")?;
+        stdin
+            .write_all(&input)
+            .map_err(|_| "Could not pass the document to the reader.")?;
+        drop(stdin);
+        let output = child
+            .wait_with_output()
+            .map_err(|_| "The document reader did not finish.")?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+        }
+        String::from_utf8(output.stdout)
+            .map_err(|_| "The document reader returned invalid text.".into())
+    })
+    .await
+    .map_err(|_| "The document reader could not be started.")?
+}
+
+#[tauri::command]
+async fn speak(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    text: String,
+    events: Channel<String>,
+) -> Result<(), String> {
+    if text.is_empty() || text.len() > 8000 {
+        return Err("The voice clip is empty or too long.".into());
+    }
+    let request = if let Some(key) = store.read(Credential::Voice)? {
+        client
+            .post(format!("{VOICE}/v1/marina/speech"))
+            .bearer_auth(key)
+    } else {
+        client.post("http://127.0.0.1:8765/clip/say")
+    };
+    let response = checked(
+        request
+            .timeout(Duration::from_secs(120))
+            .json(&json!({ "text": text })),
+        "Marina voice",
+    )
+    .await?;
+    forward(response, events).await
+}
+
+async fn forward(response: Response, events: Channel<String>) -> Result<(), String> {
+    let mut stream = response.bytes_stream();
+    let mut pending = Vec::new();
+    while let Some(bytes) = stream.next().await {
+        pending.extend_from_slice(&bytes.map_err(|_| "The connection dropped.")?);
+        let mut consumed = 0;
+        while let Some(index) = pending[consumed..].iter().position(|&byte| byte == b'\n') {
+            let end = consumed + index;
+            let line = std::str::from_utf8(&pending[consumed..end])
+                .map_err(|_| "The server sent invalid UTF-8.")?;
+            events
+                .send(line.trim_end_matches('\r').into())
+                .map_err(|_| "The chat window closed.")?;
+            consumed = end + 1;
+        }
+        pending.drain(..consumed);
+        if pending.len() > 12_000_000 {
+            return Err("The server sent an oversized stream event.".into());
+        }
+    }
+    if !pending.is_empty() {
+        let line = String::from_utf8(pending).map_err(|_| "The server sent invalid UTF-8.")?;
+        events.send(line).map_err(|_| "The chat window closed.")?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkspaceSurface {
+    Browser,
+    Vm,
+}
+
+fn is_workspace_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+#[derive(Deserialize)]
+struct ViewFrame {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[tauri::command]
+async fn workspace(
+    webview: Webview,
+    surface: WorkspaceSurface,
+    action: String,
+    address: Option<String>,
+    frame: Option<ViewFrame>,
+) -> Result<String, String> {
+    let label = match surface {
+        WorkspaceSurface::Browser => "workspace-browser",
+        WorkspaceSurface::Vm => "workspace-vm",
+    };
+    let existing = webview.get_webview(label);
+    let err = |e: tauri::Error| e.to_string();
+    if action == "hide" || action == "close" {
+        if let Some(view) = existing {
+            if action == "hide" {
+                view.hide()
+            } else {
+                view.close()
+            }
+            .map_err(err)?;
+        }
+        return Ok(String::new());
+    }
+    if action == "url" {
+        return existing
+            .ok_or("View closed")?
+            .url()
+            .map(|url| url.to_string())
+            .map_err(err);
+    }
+    let f = frame.ok_or("Missing workspace size")?;
+    let window = webview.window();
+    let size = window
+        .inner_size()
+        .map_err(err)?
+        .to_logical::<f64>(window.scale_factor().map_err(err)?);
+    if f.x < 0.
+        || f.y < 40.
+        || f.width < 50.
+        || f.height < 50.
+        || f.x + f.width > size.width + 2.
+        || f.y + f.height > size.height + 2.
+    {
+        return Err("Resize the workspace to display the page.".into());
+    }
+    let pos = LogicalPosition::new(f.x, f.y);
+    let dim = LogicalSize::new(f.width, f.height);
+    let url = if action == "navigate" {
+        let url = Url::parse(address.as_deref().unwrap_or("").trim())
+            .map_err(|_| "Enter a web address.")?;
+        if !is_workspace_url(&url) {
+            return Err("Use HTTP or HTTPS without embedded credentials.".into());
+        }
+        Some(url)
+    } else {
+        None
+    };
+    if let Some(view) = existing {
+        view.set_bounds(Rect {
+            position: pos.into(),
+            size: dim.into(),
+        })
+        .map_err(err)?;
+        match action.as_str() {
+            "navigate" => view.navigate(url.ok_or("Missing address")?),
+            "back" => view.eval("window.history.back()"),
+            "forward" => view.eval("window.history.forward()"),
+            "reload" => view.reload(),
+            "show" => Ok(()),
+            _ => return Err("Unknown workspace action.".into()),
+        }
+        .map_err(err)?;
+        view.show().map_err(err)?;
+    } else {
+        let builder = WebviewBuilder::new(
+            label,
+            WebviewUrl::External(url.ok_or("Open a page first.")?),
+        )
+        .on_navigation(is_workspace_url)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .disable_drag_drop_handler()
+        .focused(false);
+        window.add_child(builder, pos, dim).map_err(err)?;
+    }
+    Ok(String::new())
+}
+
+#[cfg(test)]
+mod workspace_tests {
+    use super::*;
+    #[test]
+    fn only_web_pages_without_credentials() {
+        for value in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "tauri://localhost",
+            "https://me:key@example.com",
+        ] {
+            assert!(!is_workspace_url(&Url::parse(value).unwrap()));
+        }
+        assert!(is_workspace_url(
+            &Url::parse("http://127.0.0.1:6080/vnc.html").unwrap()
+        ));
+        assert_ne!(GUEST, HERMES);
+    }
+}
+
+#[derive(Deserialize)]
+struct DesktopKeys {
+    hermes: String,
+    voice: String,
+}
+
+fn install_keychain() -> Result<(), String> {
+    use std::io::Read;
+    let keys: DesktopKeys = serde_json::from_reader(std::io::stdin().lock().take(8192))
+        .map_err(|_| "Invalid credential handoff.".to_string())?;
+    if !valid_key(&keys.hermes) || (!keys.voice.is_empty() && !valid_key(&keys.voice)) {
+        return Err("The supplied credentials are missing or invalid.".into());
+    }
+    let store = CredentialStore::default();
+    store.write(Credential::Hermes, Some(&keys.hermes))?;
+    if !keys.voice.is_empty() {
+        store.write(Credential::Voice, Some(&keys.voice))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn sign_in(provider: String) -> Result<(), String> {
+    let script = match provider.as_str() {
+        "chatgpt" => "chatgpt.command",
+        "claude" => "claude.command",
+        "github" => "github.command",
+        _ => return Err("Unknown subscription provider.".into()),
+    };
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let path = exe
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or("Missing Marina bundle.")?
+        .join("Resources")
+        .join(script);
+    if !path.is_file() {
+        return Err("Install the latest Marina app to sign in.".into());
+    }
+    let result = Command::new("/usr/bin/open")
+        .args(["-a", "Terminal"])
+        .arg(path)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if result.success() {
+        Ok(())
+    } else {
+        Err("Unable to open Terminal.".into())
+    }
+}
+
+fn main() {
+    let command = std::env::args().nth(1);
+    let setup = match command.as_deref() {
+        Some("--install-keychain") => Some(install_keychain()),
+        Some("--verify-keychain") => Some(
+            CredentialStore::default()
+                .read(Credential::Hermes)
+                .and_then(|key| {
+                    key.map(|_| ())
+                        .ok_or_else(|| "The Hermes credential was not saved.".into())
+                }),
+        ),
+        _ => None,
+    };
+    if let Some(result) = setup {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let client = Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(4))
+        .timeout(Duration::from_secs(1800))
+        .build()
+        .expect("build HTTP client");
+    let chat_commands: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
+        github::github_work,
+        sign_in,
+        credentials,
+        set_credential,
+        read_hermes,
+        stream_chat,
+        extract_document,
+        speak,
+        workspace
+    ];
+    tauri::Builder::default()
+        .manage(client)
+        .manage(CredentialStore::default())
+        .invoke_handler(move |invoke| {
+            if invoke.message.webview_ref().label() != "main" {
+                invoke
+                    .resolver
+                    .reject("Marina commands are available only in the chat window.");
+                return true;
+            }
+            chat_commands(invoke)
+        })
+        .run(tauri::generate_context!())
+        .expect("run Marina");
+}

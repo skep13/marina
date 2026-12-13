@@ -142,9 +142,17 @@ def _voice_reply(messages):
     if stream is None:
         return None
     print(f"[speaker] you: {user_text[:120]}", flush=True)
-    reply = "".join(stream).strip()
+    llm_scr.voice_mode(True)
+    try:
+        reply = "".join(stream).strip()
+    finally:
+        llm_scr.voice_mode(False)
     _remember(user_text, reply)
     spoken = split_reply(reply)["speech"].strip()
+    if re.search(r"tool[ _]?call|call:\w|\{\s*\w+\s*:", spoken):
+        # A tool call that came out as text: never read that aloud.
+        print(f"[speaker] (garbled, not spoken) {spoken[:120]}", flush=True)
+        spoken = "Sorry, I couldn't do that one."
     print(f"[speaker] marina: {spoken[:120]}", flush=True)
     return spoken
 

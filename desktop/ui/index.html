@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marina</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <aside class="sidebar" id="sidebar">
+    <h1>Marina</h1>
+    <button id="new" class="new-chat"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M19 3l2 2-10 10-3 1 1-3Z"/></svg>New chat<kbd>⌘N</kbd></button>
+    <label class="search"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg><input id="chat-search" type="search" placeholder="Search chats" aria-label="Search chats"><kbd>⌘K</kbd></label>
+    <div class="sidebar-heading"><h2>Chats</h2><button id="new-folder" class="quiet" title="New chat folder" aria-label="New chat folder"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM12 10v6m-3-3h6"/></svg></button></div>
+    <nav id="chats" aria-label="Chat history"></nav>
+    <button id="more" class="quiet" hidden>Load more chats</button>
+    <button id="memory" class="quiet">Memory</button>
+    <button id="settings" class="quiet"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg>Settings</button>
+  </aside>
+  <main>
+    <header class="topbar">
+      <button id="toggle" class="quiet" aria-label="Toggle sidebar" title="Toggle sidebar (⌘B)" aria-controls="sidebar" aria-expanded="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V5q0-1 1-1M9 4v16"/></svg></button>
+      <div class="chat-heading"><h2 id="title">New chat</h2><p id="activity" role="status">Connecting to Hermes…</p></div>
+      <span id="guest-indicator" hidden>VM agent</span>
+      <button id="retry" class="quiet" hidden>Reconnect</button>
+      <select id="chat-folder" aria-label="Move chat to folder" title="Move chat to folder" hidden></select>
+      <button id="work-mode" aria-controls="inspector" class="quiet" aria-pressed="false" title="Work mode" aria-label="Work mode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h5l3-8 4 16 2-8h4"/></svg><span>Work mode</span></button>
+    </header>
+    <div class="workspace panel-hidden" id="layout">
+      <section class="conversation" aria-label="Conversation">
+        <div class="transcript" id="messages" role="log" aria-label="Messages" aria-live="off"></div>
+        <div class="empty" id="empty">
+          <h2>What’s on your mind?</h2>
+        </div>
+        <form id="composer">
+          <div id="attachments" class="attachments" hidden></div>
+          <textarea id="prompt" rows="1" autofocus maxlength="32000" placeholder="Message Marina…" aria-label="Message Marina"></textarea>
+          <div class="composer-tools">
+            <input id="file-input" type="file" multiple hidden>
+            <input id="folder-input" type="file" webkitdirectory multiple hidden>
+            <div id="upload">
+              <button id="attach" class="quiet" type="button" aria-controls="upload-options" aria-expanded="false" title="Add attachments" aria-label="Add attachments"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+              <div id="upload-options" hidden>
+                <button type="button" id="attach-files"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12l-8 8a6 6 0 0 1-8-9l8-8a4 4 0 0 1 6 6l-8 8a2 2 0 0 1-3-3l8-8"/></svg>Files or images</button>
+                <button type="button" id="attach-folder"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>Folder</button>
+              </div>
+            </div>
+            <select id="models" aria-label="Model"></select>
+            <button id="voice" class="quiet" type="button" aria-pressed="false" title="Read replies aloud" aria-label="Voice"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg><span>Voice</span></button>
+            <button id="send" class="send" type="submit" aria-label="Send message" title="Send message"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+          </div>
+        </form>
+      </section>
+      <div id="splitter" role="separator" aria-label="Work mode width" aria-controls="inspector" aria-orientation="vertical" tabindex="0" title="Drag to resize · Double-click to reset"></div>
+      <aside class="inspector" id="inspector" aria-label="Workspace" hidden>
+        <div class="panel-tabs" role="group" aria-label="Workspace panels">
+          <button type="button" data-panel="activity" aria-pressed="true">Activity</button>
+          <button type="button" data-panel="browser" aria-pressed="false">Browser</button>
+          <button type="button" data-panel="vm" aria-pressed="false">VM</button>
+          <button id="expand" title="Expand workspace" aria-label="Expand workspace" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
+        </div>
+        <section class="panel-page monitor" data-view="activity" aria-label="Work activity">
+          <h2>Current activity</h2>
+          <ul id="events"></ul>
+          <h2>Scheduled jobs</h2>
+          <ul id="jobs"></ul>
+        </section>
+        <section class="surface" data-view="browser" aria-label="Browser" hidden>
+          <form class="workspace-form" data-surface="browser">
+            <button type="button" data-action="back" title="Back" aria-label="Back">←</button>
+            <button type="button" data-action="forward" title="Forward" aria-label="Forward">→</button>
+            <button type="button" data-action="reload" title="Reload" aria-label="Reload">↻</button>
+            <input aria-label="Search or enter address" name="address" placeholder="Search or enter address" required autocomplete="off" spellcheck="false">
+            <button title="Go">Go</button>
+            <button type="button" data-action="close" title="Close session view" aria-label="Close session view">×</button>
+          </form>
+          <p class="surface-status" role="status" hidden></p>
+          <div id="browser-viewport" class="viewport"><div><h2>Browser</h2><p>Open a website here, or enter the live viewer URL for Marina’s browser session. Ordinary web pages are yours to browse.</p></div></div>
+        </section>
+        <section class="surface" data-view="vm" aria-label="Virtual machine" hidden>
+          <form class="workspace-form" data-surface="vm">
+            <button type="button" data-action="back" title="Back" aria-label="Back">←</button>
+            <button type="button" data-action="forward" title="Forward" aria-label="Forward">→</button>
+            <button type="button" data-action="reload" title="Reload" aria-label="Reload">↻</button>
+            <input aria-label="Web console URL" name="address" placeholder="Web console URL" required autocomplete="off" spellcheck="false">
+            <button title="Go">Go</button>
+            <button type="button" data-action="close" title="Close session view" aria-label="Close session view">×</button>
+          </form>
+          <p class="surface-status" role="status" hidden></p>
+          <div id="vm-viewport" class="viewport"><div><h2>Virtual machine</h2><p>Enter a web console address such as a noVNC link. To send tasks to the guest desktop, connect its Hermes gateway in Settings.</p></div></div>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <dialog id="folder-dialog">
+    <form id="folder-form">
+      <h2>New chat folder</h2>
+      <label>Name <input id="folder-name" required maxlength="60"></label>
+      <div class="actions"><button type="button" id="cancel-folder">Cancel</button><button class="primary">Create</button></div>
+    </form>
+  </dialog>
+  <dialog id="memory-dialog">
+    <form id="memory-form">
+      <h2 id="memory-title">Shared memory</h2>
+      <label class="follow"><input type="checkbox" id="memory-enabled"> Use memory across chats and models</label>
+      <p>When on, these notes and recent excerpts go to the selected model with each message, across all folders on this host. Keep secrets out. Clearing here leaves existing conversations intact.</p>
+      <label>Project notes<textarea id="memory-notes" rows="5" maxlength="3000" placeholder="How things work, decisions and preferences"></textarea></label>
+      <label>Open tasks<textarea id="memory-tasks" rows="3" maxlength="2000" placeholder="One per line, or send “Todo: …” in chat"></textarea></label>
+      <details class="handoff">
+        <summary>Project handoff and model history</summary>
+        <label>How Marina works<textarea id="memory-guide" rows="8" maxlength="5000"></textarea></label>
+        <p>The last two eligible exchanges for each model stay here even after other models take over. Edit these excerpts before saving if needed.</p>
+        <label>Claude<textarea id="memory-claude" rows="4" maxlength="1800"></textarea></label>
+        <label>ChatGPT<textarea id="memory-chat_gpt" rows="4" maxlength="1800"></textarea></label>
+      </details>
+      <label>Recent work<textarea id="memory-recent" rows="4" maxlength="3200" placeholder="Excerpts from up to five recent text exchanges"></textarea></label>
+      <p id="memory-error" role="alert"></p>
+      <div class="actions"><button type="button" id="memory-clear">Clear all</button><button type="button" id="memory-cancel">Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+  <dialog id="connection">
+    <form id="settings-form">
+      <h2>Connection settings</h2>
+      <fieldset class="subscriptions">
+        <legend>Subscriptions on this Mac</legend>
+        <div><button type="button" id="login-chatgpt">Sign in to ChatGPT ↗</button>
+        <button type="button" id="login-claude">Sign in to Claude ↗</button></div>
+        <p id="login-status" role="status">Approve in Terminal, then finish in your browser. This restarts local Hermes.</p>
+      </fieldset>
+      <label>Hermes API key <input id="hermes-key" type="password" autocomplete="off"></label>
+      <p id="hermes-state"></p>
+      <label>Marina voice key <input id="voice-key" type="password" autocomplete="off"></label>
+      <p id="voice-state">Optional. Uses the local voice bridge by default.</p>
+      <label>Chat and tools run on
+        <select id="target"><option value="local">This Mac</option><option value="guest">VM via local tunnel</option></select>
+      </label>
+      <label>VM Hermes API key <input id="guest-key" type="password" autocomplete="off" placeholder="Optional"></label>
+      <p id="guest-state"></p>
+      <p>Forward port 18642 to Hermes in your VM. Switching starts a new chat. The guest needs its own tools and models.</p>
+      <label class="follow"><input type="checkbox" id="follow"> Show open viewers during matching tool activity</label>
+      <p id="settings-status" role="status"></p>
+      <div class="actions"><button type="button" id="clear-keys">Disconnect</button><button type="button" id="close-settings">Cancel</button><button class="primary">Save</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="./chat.js"></script>
+</body>
+</html>

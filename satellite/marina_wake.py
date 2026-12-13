@@ -77,6 +77,34 @@ def command_after_name(text: str) -> str:
     return rest if len(rest.split()) >= 2 else ""
 
 
+# White light HA's own sentences don't know ("warm white" etc.), done here
+# directly so it never has to wait for Marina.
+WHITES = [  # longest phrases first
+    ("daylight white", 5500), ("daylight", 5500), ("soft white", 2700),
+    ("warm white", 2700), ("cool white", 4500), ("cold white", 5000),
+    ("bright white", 4000), ("neutral white", 4000), ("natural white", 4000),
+    ("candle light", 2200), ("candlelight", 2200), ("warm", 2700),
+    ("cool", 4500), ("white", 4000),
+]
+LIGHTS = [  # what was said -> which lights
+    (re.compile(r"\b(?:lamp|bulb|wiz)\b", re.I), ["light.lamp"]),
+    (re.compile(r"\b(?:rgb|led|leds|strip|govee)\b", re.I), ["light.led_strip"]),
+    (re.compile(r"\b(?:lights|both)\b", re.I), ["light.lamp", "light.led_strip"]),
+]
+
+
+def white_request(text):
+    """(lights, kelvin) for "make the lamp warm white" and the like, else None."""
+    t = (text or "").lower()
+    if not re.search(r"\b(?:make|set|turn|change|switch|put|go)\b|\bto\b", t):
+        return None
+    kelvin = next((k for phrase, k in WHITES if re.search(r"\b" + phrase + r"\b", t)), None)
+    if kelvin is None:
+        return None
+    lights = next((ids for rx, ids in LIGHTS if rx.search(t)), None)
+    return (lights, kelvin) if lights else None
+
+
 class HomeAssistant:
     """Hands a command straight to Home Assistant and speaks the answer here."""
 
@@ -114,6 +142,13 @@ class HomeAssistant:
                     self.device_id = r.read().decode().strip() or ""
             except Exception:
                 self.device_id = ""
+        white = white_request(text)
+        if white:
+            lights, kelvin = white
+            self._call("POST", "/api/services/light/turn_on",
+                       {"entity_id": lights, "color_temp_kelvin": kelvin}, timeout=15)
+            self._say("Done.")
+            return
         kind, said = self._ask(text, "conversation.home_assistant", timeout=15)
         if kind == "error":
             # Not a device command HA knows: ask Marina, but don't wait forever.

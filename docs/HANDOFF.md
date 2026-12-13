@@ -1,5 +1,10 @@
 # Handoff: Marina, the one app, voice and the house (updated 2026-12-12, late)
 
+> **Implementation update.** The new Mac app, TV picker and Hermes setup
+> now live in this repository. Use [DESKTOP.md](DESKTOP.md) for current
+> build and deployment instructions and the room acceptance checks. The
+> history below describes the earlier checkout and running services.
+
 Pick up from here. This covers what still has to be built, everything left to do, and how every
 running piece works. Device and key details are also in [HOME.md](HOME.md) (the agent's "home"
 skill). Older plans are in [ONE-APP.md](ONE-APP.md); where they differ, this file wins.

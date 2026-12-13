@@ -1,0 +1,17 @@
+providers:
+  lab3:
+    api: http://192.168.1.15:8080/v1
+    key_env: LAB3_KEY
+    default_model: narwhal-qwen4
+    models:
+      narwhal-qwen4: {context_length: 131072}
+      narwhal: {}
+  marina:
+    api: http://192.168.1.15:8765/v1
+    key_env: MARINA_BRIDGE_KEY
+    default_model: marina
+    models:
+      marina: {}
+model:
+  provider: custom:lab3
+  default: narwhal-qwen4

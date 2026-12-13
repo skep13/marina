@@ -5,6 +5,7 @@ struct SettingsView: View {
     @ObservedObject private var watch = WatchLink.shared
     @Environment(\.dismiss) private var dismiss
     @State private var url = Settings.bridgeURL
+    @State private var hermesURL = Settings.hermesDashboardURL
     @State private var token = Settings.token
     @State private var notify = Settings.notifyOn
     @State private var noName = Settings.noNameNeeded
@@ -42,6 +43,22 @@ struct SettingsView: View {
                 }
 
                 Section {
+                    TextField("https://your-mac.tailnet.ts.net", text: $hermesURL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    if !hermesURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       Settings.validatedDashboardURL(hermesURL) == nil {
+                        Text("Enter the HTTPS address of the Hermes dashboard.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Hermes workspace")
+                } footer: {
+                    Text("Open Hermes from Marina’s menu. Sign in on the dashboard over Tailscale.")
+                }
+
+                Section {
                     Toggle("Hands-free: no need to say her name", isOn: $noName)
                 } footer: {
                     Text("On: she answers everything the mic hears. Off: only what starts or ends with \"Marina\".")
@@ -74,6 +91,8 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { save(); dismiss() }
+                        .disabled(!hermesURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  && Settings.validatedDashboardURL(hermesURL) == nil)
                 }
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -96,6 +115,7 @@ struct SettingsView: View {
 
     private func save() {
         Settings.bridgeURL = url
+        Settings.hermesDashboardURL = hermesURL
         Settings.token = token
         Settings.notifyOn = notify
         Settings.noNameNeeded = noName

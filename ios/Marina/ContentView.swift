@@ -1,5 +1,6 @@
 import SwiftUI
 import PhotosUI
+import SafariServices
 
 extension Color {
     static let backdrop = Color(red: 0.078, green: 0.086, blue: 0.11)      // #14161c, the phone page's
@@ -14,13 +15,18 @@ struct ContentView: View {
     @EnvironmentObject var avatar: AvatarController
     @State private var showSettings = false
     @State private var showAvatar = true
+    @State private var showHermes = false
+    @AppStorage("hermesDashboardURL") private var hermesURL = ""
 
     var body: some View {
         ZStack {
             NightSky(lively: chat.busy).ignoresSafeArea()
 
             VStack(spacing: 0) {
-                TopBar(showSettings: $showSettings, showAvatar: $showAvatar)
+                TopBar(showSettings: $showSettings, showAvatar: $showAvatar, openHermes: {
+                    if Settings.validatedDashboardURL(hermesURL) == nil { showSettings = true }
+                    else { showHermes = true }
+                })
                 if showAvatar {
                     ZStack(alignment: .bottom) {
                         Halo(bright: chat.busy)
@@ -55,6 +61,11 @@ struct ContentView: View {
             .padding(.top, 44)   // room for the Marina | Narwhal switch above
         }
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .sheet(isPresented: $showHermes) {
+            if let url = Settings.validatedDashboardURL(hermesURL) {
+                HermesBrowser(url: url).ignoresSafeArea()
+            }
+        }
         .alert(item: $chat.ask) { ask in
             Alert(title: Text(ask.where_ == "mac" ? "On your Mac" : "On \(chat.workspace ?? "her machine")"),
                   message: Text(ask.text),
@@ -64,11 +75,22 @@ struct ContentView: View {
     }
 }
 
+private struct HermesBrowser: UIViewControllerRepresentable {
+    let url: URL
+
+    func makeUIViewController(context: Context) -> SFSafariViewController {
+        SFSafariViewController(url: url)
+    }
+
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
 struct TopBar: View {
     @EnvironmentObject var chat: Chat
     @EnvironmentObject var handsFree: HandsFree
     @Binding var showSettings: Bool
     @Binding var showAvatar: Bool
+    let openHermes: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -103,6 +125,7 @@ struct TopBar: View {
                     } label: { Label("Personality", systemImage: "theatermasks") }
                     .pickerStyle(.menu)
                 }
+                Button("Hermes workspace", systemImage: "rectangle.stack", action: openHermes)
                 Button("Settings", systemImage: "gearshape") { showSettings = true }
                 Button("Forget this conversation", systemImage: "arrow.counterclockwise", role: .destructive) { chat.forget() }
             } label: { Image(systemName: "ellipsis") }
