@@ -30,9 +30,12 @@
   `/mnt/storage/Media`. atv-cast's code is in `satellite/atv_cast.py`.
 - lab3's `marina_server.py` is still an older branch; only the pieces above
   were patched in. Don't copy the repo's whole file over it.
-- Shared desktop memory and the Marina persona in Hermes' `SOUL.md` go to
-  every model, not just Marina. The earlier plan said the other models get
-  no persona. That needs a decision.
+- Decided 2026-12-13: only Gemma has a persona. Marina lives in her lab3
+  bridge, which only the Gemma option reaches; Hermes' `SOUL.md`
+  (`scripts/hermes/SOUL.md`) is plain working rules, so Claude, ChatGPT,
+  Qwen4 and Qwen4 Heretic answer without one. Applied by a full
+  `desktop/install-mac.sh` run (not `--app-only`). Hermes' shared memory
+  still goes to every model.
 
 The sections below are the earlier plan and reference; where they disagree
 with this status, this status wins.
