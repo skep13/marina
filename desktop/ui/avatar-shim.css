@@ -1,0 +1,44 @@
+/* Avatar mode, in the chat window's panel or out on the desktop
+   (avatar-shim.js, mascot.js). */
+html.embedded, .embedded body { background: transparent; overflow: hidden; }
+.embedded #drag-strip, .embedded #chrome, .embedded #picker,
+.embedded #bubble, .embedded #heard, .embedded #ask, .embedded #notice,
+.embedded #bar, .embedded #call, .embedded #status { display: none !important; }
+
+/* Out on the desktop. */
+html.mascot, .mascot body { background: transparent !important; }
+/* Only her out here: none of the page's own bar, bubbles or status. */
+html.mascot body > :not(#stage):not(#mascot-menu):not(script) { display: none !important; }
+#stage { transition: none; }
+.mascot.glitch-out #stage { animation: glitch-out .42s steps(1) forwards; }
+.mascot.glitch-in #stage { animation: glitch-in .5s steps(1) forwards; }
+@keyframes glitch-out {
+  0%   { transform: none; filter: none; clip-path: none; opacity: 1; }
+  12%  { transform: translate(-6px, 1px) skewX(8deg); filter: drop-shadow(5px 0 0 #ff0050cc) drop-shadow(-5px 0 0 #00f0ffcc); clip-path: inset(10% 0 58% 0); }
+  24%  { transform: translate(7px, -2px); clip-path: inset(46% 0 12% 0); opacity: .9; }
+  36%  { transform: translate(-3px, 0) skewX(-14deg); filter: drop-shadow(-8px 0 0 #ff0050) drop-shadow(8px 0 0 #00f0ff) contrast(1.6); clip-path: inset(0 0 72% 0); }
+  50%  { transform: translate(10px, 3px) scaleY(.96); clip-path: inset(30% 0 30% 0); opacity: .7; }
+  64%  { transform: translate(-12px, 0) scaleX(1.06); clip-path: inset(62% 0 4% 0); opacity: .55; }
+  78%  { transform: translate(4px, -4px) scaleY(.4); clip-path: inset(48% 0 48% 0); opacity: .4; filter: brightness(2.2) drop-shadow(0 0 6px #00f0ff); }
+  90%  { transform: scale(1.2, .02); opacity: .8; filter: brightness(3); }
+  100% { transform: scale(1.2, .02); opacity: 0; }
+}
+@keyframes glitch-in {
+  0%   { transform: scale(1.2, .02); opacity: 0; filter: brightness(3); }
+  12%  { transform: scale(1.1, .05); opacity: .9; }
+  24%  { transform: translate(-9px, 2px) scaleY(.5); clip-path: inset(40% 0 40% 0); filter: drop-shadow(7px 0 0 #ff0050) drop-shadow(-7px 0 0 #00f0ff); }
+  40%  { transform: translate(8px, 0) skewX(10deg); clip-path: inset(8% 0 52% 0); opacity: .8; }
+  56%  { transform: translate(-5px, -2px); clip-path: inset(55% 0 6% 0); }
+  70%  { transform: translate(3px, 1px) skewX(-6deg); clip-path: inset(0 0 30% 0); filter: drop-shadow(-3px 0 0 #ff0050aa) drop-shadow(3px 0 0 #00f0ffaa); }
+  85%  { transform: translate(-1px, 0); clip-path: none; filter: drop-shadow(1px 0 0 #ff005066); }
+  100% { transform: none; filter: none; clip-path: none; opacity: 1; }
+}
+#mascot-menu { position: fixed; z-index: 9; min-width: 150px; padding: 5px; border-radius: 10px;
+  background: #15171ef2; border: 1px solid #ffffff26; box-shadow: 0 8px 24px #0008;
+  font: 13px -apple-system, system-ui, sans-serif; color: #e8eaf0; }
+#mascot-menu button { display: block; width: 100%; padding: 6px 10px; border: 0; border-radius: 6px;
+  background: none; color: inherit; font: inherit; text-align: left; }
+#mascot-menu button:hover { background: #ffffff1a; }
+#mascot-menu .sizes { display: flex; gap: 4px; padding: 4px 6px; }
+#mascot-menu .sizes button { text-align: center; padding: 4px 0; }
+#mascot-menu .sizes button[aria-pressed=true] { background: #4b8bff55; }

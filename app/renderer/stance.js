@@ -75,6 +75,9 @@ export class Stance {
     this._q = Array.from({ length: 6 }, () => new THREE.Quaternion());
     this.vrm = null;
     this.enabled = true;
+    // stand, or on the desktop: sit (on a window's edge, legs over it) or
+    // held (picked up or falling, legs hanging).
+    this.posture = 'stand';
     this.reset();
   }
 
@@ -188,6 +191,55 @@ export class Stance {
     const side = Math.random() < 0.5 ? 1 : -1;
     this.w = this.wT = this.up_w = side * rand(0.55, 0.8);
     Object.assign(this.feet[-side], { x: rand(0, 0.02) * this.k, z: rand(0.02, 0.05) * this.k, yaw: rand(0.18, 0.32) });
+  }
+
+  // Legs hanging from the hips. Seated on a window's edge, cross-legged:
+  // both thighs forward over the edge, one crossed over the other at the
+  // knee, shins hanging and the top foot bobbing; now and then she swaps
+  // legs (smoothly: `cross` springs from one side to the other). Held,
+  // they just hang with soft knees. Normalized bones rest at the scene's
+  // orientation, so a turn in the scene's frame is the whole of each
+  // bone's world rotation.
+  hangLegs(sceneQ, dt) {
+    const T = this.T, b = this.b, [qa, qb] = this._q;
+    const seated = this.posture === 'sit';
+    const t = this.clock;
+    if (this.crossSide === undefined) { this.crossSide = Math.random() < 0.5 ? 1 : -1; this.cross = this.crossSide; this.crossV = 0; this.crossT = rand(25, 60); }
+    if (seated && (this.crossT -= dt) <= 0) { this.crossSide *= -1; this.crossT = rand(25, 60); }
+    [this.cross, this.crossV] = spring(this.cross, this.crossV, this.crossSide, 3.2, Math.min(dt, 0.05));
+    for (const [s, side] of [[1, 'left'], [-1, 'right']]) {
+      const up = b[`${side}UpperLeg`], lo = b[`${side}LowerLeg`], foot = b[`${side}Foot`];
+      if (!up || !lo) continue;
+      let thigh, shin, yawT, yawS, toes;
+      if (seated) {
+        // How much this is the leg on top (0..1), and the one underneath.
+        const top = smoother(Math.max(0, Math.min(1, s * this.cross)));
+        const bob = 0.1 * Math.sin(t * 1.6) * (0.7 + 0.3 * wander(t * 0.2, s)) * top;
+        // - turns forward about her left (her thigh up towards the camera).
+        thigh = -1.4 - 0.24 * top;
+        shin = -0.06 - 0.3 * top - bob;
+        // The top thigh comes across her, its shin back out a little.
+        yawT = s * (0.08 - 0.36 * top);
+        yawS = s * (0.06 - 0.16 * top);
+        toes = 0.35 + 0.2 * top;
+      } else {
+        const swing = 0.1 * Math.sin(t * 2.1 + s);
+        thigh = -0.22 + swing * 0.5; shin = 0.24 + swing;
+        yawT = yawS = s * 0.04; toes = 0.3;
+      }
+      qa.setFromAxisAngle(this.up, yawT);
+      qb.setFromAxisAngle(this.left, thigh).premultiply(qa);
+      setWorldQuat(this, up, new T.Quaternion().copy(sceneQ).multiply(qb), 1);
+      qa.setFromAxisAngle(this.up, yawS);
+      qb.setFromAxisAngle(this.left, shin).premultiply(qa);
+      setWorldQuat(this, lo, new T.Quaternion().copy(sceneQ).multiply(qb), 1);
+      if (foot) {
+        // Toes relaxed, pointing down a touch.
+        qb.setFromAxisAngle(this.left, shin + toes).premultiply(qa);
+        setWorldQuat(this, foot, new T.Quaternion().copy(sceneQ).multiply(qb).multiply(this.footQ[s]), 1);
+      }
+    }
+    b.hips.updateWorldMatrix(true, true);
   }
 
   // A scene-frame direction in a bone's own rest frame (bind pose).
@@ -316,7 +368,11 @@ export class Stance {
       this.settle = rand(10, 25);
     }
 
-    if (!acting) {
+    if (this.posture !== 'stand') {
+      // Sitting or held: no weight to shift and no feet to re-place.
+      this.wT = 0; this.queue = []; this.task = null; this.stepLean = 0;
+      this.restless = Math.max(this.restless, 4);
+    } else if (!acting) {
       this.restless -= dt * (speaking ? 0.5 : 1);
       if (this.restless <= 0 && !this.task && !this.queue.length) {
         this.fidget();
@@ -398,8 +454,10 @@ export class Stance {
     const scene = this.vrm.scene;
     const sceneQ = scene.getWorldQuaternion(new T.Quaternion());
 
+    // Sitting or held, her legs hang from the hips instead.
+    if (this.posture !== 'stand') this.hangLegs(sceneQ, dt);
     // Legs: each foot stays on its spot.
-    for (const [s, side] of [[1, 'left'], [-1, 'right']]) {
+    for (const [s, side] of (this.posture === 'stand' ? [[1, 'left'], [-1, 'right']] : [])) {
       const up = b[`${side}UpperLeg`], lo = b[`${side}LowerLeg`], foot = b[`${side}Foot`];
       if (!up || !lo) continue;
       const f = this.feet[s];
@@ -435,8 +493,13 @@ export class Stance {
       const down = this.dir(this.up, sceneQ).negate();
       const out = this.dir(this.left, sceneQ).multiplyScalar(s);
       const fwd = this.dir(this.fwd, sceneQ);
-      const ideal = shoulder.clone().addScaledVector(down, hd.len * ARM_REACH)
-        .addScaledVector(out, 0.035 * k).addScaledVector(fwd, 0.035 * k);
+      const seated = this.posture === 'sit', held = this.posture === 'held';
+      // Seated, her hands rest on the edge beside her hips, palms down and
+      // clear of her jumper; held up, her arms come out from her sides.
+      const ideal = shoulder.clone()
+        .addScaledVector(down, hd.len * (seated ? 0.9 : held ? 0.84 : ARM_REACH))
+        .addScaledVector(out, (held ? 0.15 : seated ? 0.13 : 0.035) * k)
+        .addScaledVector(fwd, (seated ? 0.03 : held ? 0.06 : 0.035) * k);
       // Clear of her hips and skirt to begin with, so collide.js has
       // nothing to fight while she just stands.
       if (this.clear) {
@@ -453,8 +516,12 @@ export class Stance {
       solveArm(this, up, lo, hand, hd.target, pole, free);
 
       // Palm to her thigh, fingers down and a little forward.
-      const fing = down.clone().multiplyScalar(0.96).addScaledVector(fwd, 0.22).addScaledVector(out, 0.05).normalize();
-      const palm = out.clone().negate();
+      const seated2 = this.posture === 'sit';
+      // Seated, fingers forward and over the edge, palm on it.
+      const fing = seated2
+        ? fwd.clone().multiplyScalar(0.8).addScaledVector(down, 0.45).addScaledVector(out, 0.2).normalize()
+        : down.clone().multiplyScalar(0.96).addScaledVector(fwd, 0.22).addScaledVector(out, 0.05).normalize();
+      const palm = seated2 ? down.clone() : out.clone().negate();
       palm.addScaledVector(fing, -palm.dot(fing)).normalize();
       const want = new T.Matrix4().makeBasis(fing, palm, new T.Vector3().crossVectors(fing, palm));
       // The turn from her bind-pose hand frame to this one, applied to the

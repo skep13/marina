@@ -310,3 +310,20 @@ bridge before using the helper. It authenticates with the existing bridge key.
   or changing the existing services. Router reservations, GitHub identity
   and account sign-ins remain owner-side actions. Keep the VM snapshots
   until the live checks pass.
+
+## Marina on the desktop
+
+In Avatar mode, drag her out of the panel and let go anywhere: she falls
+and sits cross-legged on the top edge of the window under her (any app),
+moving with it, or on top of the Dock. If that window closes she falls;
+if another window comes up in front of where she sits, she glitches out
+and reappears on the nearest edge still showing. Drop her back on the
+Avatar panel (or right-click her → Back in the app) to bring her home.
+Scroll over her, or right-click for S/M/L/XL, to change her size; the
+size is remembered. Click her once so her voice plays from her; until
+then it plays from the chat window.
+
+How it works: `desktop/ui/mascot.js` (in her own transparent window, made
+by `src-tauri/src/mascot.rs`), with `desktop/window-list.swift` listing
+the other windows front to back (bounds only, no Screen Recording
+permission). Her log is `~/Library/Logs/marina-mascot.log`.

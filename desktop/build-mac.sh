@@ -17,6 +17,7 @@ for provider in claude chatgpt github; do
   chmod 755 "$launcher"
 done
 xcrun swiftc -O -module-cache-path "$stage/swift-cache" desktop/document-text.swift -o "$bundle/Contents/Helpers/marina-document-text"
+xcrun swiftc -O -module-cache-path "$stage/swift-cache" desktop/window-list.swift -o "$bundle/Contents/Helpers/marina-windows"
 # Sign with a real certificate when there is one, so the app keeps the same
 # identity across rebuilds and its Keychain items stay readable. Otherwise
 # fall back to an ad-hoc signature (keys then need re-entering per build).
@@ -28,6 +29,7 @@ else
   identity=-
 fi
 codesign --force --sign "$identity" "$bundle/Contents/Helpers/marina-document-text"
+codesign --force --sign "$identity" "$bundle/Contents/Helpers/marina-windows"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

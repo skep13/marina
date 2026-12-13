@@ -13,6 +13,9 @@ const EMBEDDED = !!window.marina?.embedded;
 // back towards you, her eyes find you. Square-on to the camera looks drilled.
 const FACING = Number(window.marina?.facing) || 0;
 const HEAD_TILT = FACING ? 0.035 : 0;
+// Out on the desktop (desktop/ui/avatar-shim.js): her own transparent
+// window, all of her in it, standing or sitting on other windows.
+const MASCOT = !!window.marina?.mascot;
 const BRIDGE = WEB ? '' : 'http://127.0.0.1:8765';
 // The "Record a clip" window (record.js): a 1080x1920 portrait frame that
 // record.js composites, captions and records; none of the chat runs here.
@@ -91,10 +94,28 @@ loader.register((parser) => new VRMLoaderPlugin(parser));
 const FULL_BODY = window.marina?.framing === 'full' || new URLSearchParams(location.search).has('full');
 
 function frameAvatar(v) {
-  if (FULL_BODY) frameFullBody(v); else frameUpperBody(v);
+  if (MASCOT) frameMascot(v); else if (FULL_BODY) frameFullBody(v); else frameUpperBody(v);
   cameraBaseY = camera.position.y;
   const head = v.humanoid?.getNormalizedBoneNode('head');
   headRestY = head ? head.getWorldPosition(new THREE.Vector3()).y : 0;
+}
+
+// All of her, feet near the bottom of her window and a little room over
+// her head, at a fixed size per window height so scaling the window
+// scales her.
+function frameMascot(v) {
+  v.scene.updateWorldMatrix(true, true);
+  const head = v.humanoid?.getNormalizedBoneNode('head');
+  const box = new THREE.Box3().setFromObject(v.scene);
+  const top = head ? head.getWorldPosition(new THREE.Vector3()).y + 0.16 : box.max.y;
+  const height = top - box.min.y;
+  const view = height * 1.1;
+  const fovRad = (camera.fov * Math.PI) / 180;
+  const dist = view / (2 * Math.tan(fovRad / 2));
+  const cy = box.min.y + view / 2 - height * 0.035;
+  camera.position.set(0, cy, dist);
+  camera.lookAt(0, cy, 0);
+  camera.updateMatrixWorld(true);
 }
 
 // Feet to raised hands (a cheer or a stretch reaches well over her head),
@@ -3272,6 +3293,30 @@ if (EMBEDDED) {
       }
       ensureAudio();
       if (audioCtx) holdMood(ev.mood, audioCtx.currentTime, dur);
+    },
+    // On the desktop: stand, sit (on a window's edge) or held (picked up).
+    setPosture(posture) {
+      if (['stand', 'sit', 'held'].includes(posture)) stance.posture = posture;
+    },
+    // Where her seat and her feet are, in CSS px of this page: the window
+    // is placed so the seat is on a window's edge, or the feet on the floor.
+    anchors() {
+      if (!vrm) return null;
+      const at = (v) => {
+        const p = v.clone().project(camera);
+        return { x: (p.x + 1) / 2 * window.innerWidth, y: (1 - p.y) / 2 * window.innerHeight };
+      };
+      const b = (n) => vrm.humanoid?.getNormalizedBoneNode(n);
+      const w = (n) => b(n)?.getWorldPosition(new THREE.Vector3());
+      const l = w('leftUpperLeg'), r = w('rightUpperLeg');
+      if (!l || !r) return null;
+      const seat = l.clone().add(r).multiplyScalar(0.5);
+      seat.y -= 0.075 * stance.k;     // under the thighs, not the hip joints
+      const feet = ['leftToes', 'rightToes', 'leftFoot', 'rightFoot'].map(w).filter(Boolean);
+      const floor = feet.reduce((lo, p) => (p.y < lo.y ? p : lo), feet[0] || seat).clone();
+      floor.y -= 0.02 * stance.k;
+      floor.x = seat.x;
+      return { seat: at(seat), feet: at(floor) };
     },
     actText(text) {
       for (const match of String(text || '').matchAll(/\*([^*\n]{2,100})\*/g)) {

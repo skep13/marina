@@ -6,6 +6,7 @@
   "build": { "frontendDist": "../dist" },
   "app": {
     "withGlobalTauri": true,
+    "macOSPrivateApi": true,
     "windows": [
       { "label": "main", "title": "Marina", "width": 1210, "height": 820, "minWidth": 650, "minHeight": 520, "dragDropEnabled": false }
     ],

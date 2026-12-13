@@ -57,9 +57,75 @@ const chatFolders = stored('marina.chatFolders', {});
 const closedFolders = new Set(stored('marina.closedFolders', []));
 const recent = [];
 
+// She can be dragged out of the Avatar panel onto the desktop (her own
+// window, desktop/ui/mascot.js) and back. While she's out, her voice and
+// actions go to that window instead of the panel.
+let mascotOut = false;
+let mascotAudio = 'suspended';
+const mascotCall = (method, args = []) => invoke('mascot_call', { call: { method, args } }).catch(() => {});
+const mascotProxy = {
+  unlock: async () => { mascotCall('unlock'); return mascotAudio; },
+  begin: () => mascotCall('begin'),
+  chunk: (event) => mascotCall('chunk', [event]),
+  end: () => mascotCall('end'),
+  stop: () => mascotCall('stop'),
+  act: (event) => mascotCall('act', [event]),
+  actText: (text) => mascotCall('actText', [text]),
+};
+
 function avatarApi() {
+  if (mascotOut) return mascotProxy;
   return $('avatar-frame').contentWindow?.marinaAvatar || null;
 }
+
+// Where the panel is, so she can be dropped back into it.
+function reportPanel() {
+  const r = avatarMode ? $('avatar-panel').getBoundingClientRect?.() : null;
+  const rect = r && r.width ? { x: r.left, y: r.top, w: r.width, h: r.height } : { x: 0, y: 0, w: 0, h: 0 };
+  invoke('mascot_panel', rect).catch(() => {});
+}
+
+function showMascotOut(out) {
+  mascotOut = out;
+  const frame = $('avatar-frame');
+  const label = $('avatar-status');
+  frame.hidden = out;
+  if (out) {
+    frame.removeAttribute('src');       // stop drawing her twice
+    label.textContent = `${document.title} is on your desktop. Drag her back here to bring her home.`;
+    label.hidden = false;
+  } else if (avatarMode) {
+    label.textContent = 'Loading her avatar…';
+    frame.src = frame.dataset.src;
+  }
+}
+
+// A press on her in the panel: if the pointer leaves the panel with the
+// button still down, she comes out onto the desktop under it.
+async function watchDragOut() {
+  const scale = Number(localStorage.getItem('marina.mascotScale')) || 1;
+  while (avatarMode && !mascotOut) {
+    let p, panel;
+    try { [p, panel] = await Promise.all([invoke('pointer'), invoke('dock_target')]); } catch { return; }
+    if (!p.down || !panel) return;
+    if (p.x < panel.x || p.x > panel.x + panel.w || p.y < panel.y || p.y > panel.y + panel.h) {
+      try { avatarApi()?.stop?.(); } catch {}
+      await invoke('mascot_open', { x: p.x, y: p.y, scale, grabX: 0.5, grabY: 0.3 });
+      showMascotOut(true);
+      return;
+    }
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+}
+
+window.__mascotReport = (report) => {
+  if (report?.type === 'docked') {
+    showMascotOut(false);
+    if (!avatarMode) setAvatarMode(true);
+  } else if (report?.type === 'audio') {
+    mascotAudio = report.state;
+  }
+};
 
 function unlockAvatarAudio() {
   try { avatarApi()?.unlock?.()?.catch?.(() => {}); } catch {}
@@ -73,11 +139,12 @@ function setAvatarMode(value, { restore = true } = {}) {
   $('layout').classList.toggle('avatar-mode', value);
   $('avatar-panel').hidden = !value;
   localStorage.setItem('marina.avatarMode', value ? 'on' : 'off');
+  requestAnimationFrame(reportPanel);
   if (value) {
     avatarRestorePanel = !$('inspector').hidden;
     if (avatarRestorePanel) hidePanel();
     const frame = $('avatar-frame');
-    if (!frame.hasAttribute('src')) frame.src = frame.dataset.src;
+    if (!frame.hasAttribute('src') && !mascotOut) frame.src = frame.dataset.src;
     requestAnimationFrame(() => frame.contentWindow?.dispatchEvent(new Event('resize')));
     if (voice) unlockAvatarAudio();
   } else {
@@ -91,7 +158,9 @@ window.addEventListener('message', event => {
   const data = event.data;
   if (event.source !== frame.contentWindow || data?.channel !== 'marina-avatar') return;
   const label = $('avatar-status');
-  if (data.type === 'ready') {
+  if (data.type === 'press') {
+    watchDragOut();
+  } else if (data.type === 'ready') {
     label.hidden = true;
   } else if (data.type === 'error') {
     label.textContent = data.message || 'Marina’s avatar could not load.';
@@ -629,11 +698,13 @@ async function speak(text, run) {
   let avatar = avatarMode ? avatarApi() : null;
   if (avatar) {
     try {
-      if (await avatar.unlock() !== 'running') throw new Error('Avatar audio is unavailable.');
+      if (await avatar.unlock() !== 'running') {
+        throw new Error(mascotOut ? 'Click her once on the desktop so her voice can play there.' : 'Avatar audio is unavailable.');
+      }
       await avatar.begin();
     } catch {
       avatar = null;
-      if (run === voiceRun) status('Avatar audio unavailable · playing voice normally');
+      if (run === voiceRun) status(mascotOut ? 'Click Marina once on the desktop so her voice plays there · playing it here' : 'Avatar audio unavailable · playing voice normally');
     }
   }
   const events = new Channel();
@@ -875,8 +946,8 @@ divider.onkeydown = event => {
   const delta = {ArrowLeft:step, ArrowRight:-step, Home:-Infinity, End:Infinity}[event.key];
   localStorage.setItem(widthKey(), String(fitPanel(fitPanel() + delta)));
 };
-if (window.ResizeObserver) new ResizeObserver(() => fitPanel()).observe(layout);
-window.addEventListener('resize', () => fitPanel());
+if (window.ResizeObserver) new ResizeObserver(() => { fitPanel(); reportPanel(); }).observe(layout);
+window.addEventListener('resize', () => { fitPanel(); reportPanel(); });
 
 function showPanel(next) {
   if (avatarMode) setAvatarMode(false, { restore: false });

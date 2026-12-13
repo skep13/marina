@@ -21,6 +21,8 @@ fi
 mkdir -p "$dist/avatar"
 cp -R app/renderer/. "$dist/avatar/"
 cp desktop/ui/avatar-shim.js "$dist/avatar/avatar-shim.js"
+cp desktop/ui/mascot.js "$dist/avatar/mascot.js"
+cp desktop/ui/avatar-shim.css "$dist/avatar/avatar-shim.css"
 python3 - "$dist/avatar/index.html" <<'PY'
 from pathlib import Path
 import sys

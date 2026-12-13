@@ -13,6 +13,7 @@ use tauri::{
 
 mod credentials;
 mod github;
+mod mascot;
 use credentials::{valid_key, Credential, CredentialStore};
 
 const HERMES: &str = "http://127.0.0.1:8642";
@@ -682,13 +683,33 @@ fn main() {
         extract_document,
         speak,
         transcribe_voice,
-        workspace
+        workspace,
+        mascot::pointer,
+        mascot::screen_layout,
+        mascot::mascot_open,
+        mascot::mascot_move,
+        mascot::mascot_scale,
+        mascot::mascot_frame,
+        mascot::mascot_ignore,
+        mascot::mascot_panel,
+        mascot::dock_target,
+        mascot::mascot_call,
+        mascot::mascot_report,
+        mascot::mascot_dock,
+        mascot::mascot_log
     ];
     tauri::Builder::default()
         .manage(client)
         .manage(CredentialStore::default())
+        .manage(mascot::Dock::default())
         .invoke_handler(move |invoke| {
-            if invoke.message.webview_ref().label() != "main" {
+            let label = invoke.message.webview_ref().label().to_owned();
+            // Her desktop window may only move itself, read where things
+            // are and talk to the chat window; nothing with keys or chats.
+            if label == mascot::LABEL && mascot::MASCOT_COMMANDS.contains(&invoke.message.command()) {
+                return chat_commands(invoke);
+            }
+            if label != "main" {
                 invoke
                     .resolver
                     .reject("Marina commands are available only in the chat window.");
