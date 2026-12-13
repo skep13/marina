@@ -66,10 +66,11 @@ Her config, memory and chat history are in
 ## Features
 
 **Conversation**
-- Talk or type; the mic stops by itself when you finish
+- Talk or type; the companion app detects when you finish, while desktop chat uses push-to-talk
+- Desktop speech is transcribed through Marina's bridge and sent to the selected Hermes model
 - Optional wake word: "Marina, what time is it?"
 - Starts speaking before the reply is finished, and stops if you talk over her
-- Hands-free [calls](docs/guides/calls-and-cafe.md) from the window, the tray or a phone's browser
+- Hands-free [calls](docs/guides/calls.md) from the window, the tray or a phone's browser
 - Speaks up unprompted now and then, and notices when you're back after a while
 
 **Personality and memory**
@@ -82,6 +83,7 @@ Her config, memory and chat history are in
 **Avatar**
 - VRM avatar with lip sync, blinking, eye movement and hair physics
 - `*actions*` in her replies play as animations
+- Desktop Avatar mode shows the same VRM beside the current conversation, with voice and action cues
 - Presentation mode and a full-screen stage view (⌘⇧F) for events
 
 **Tools**
@@ -94,14 +96,13 @@ Her config, memory and chat history are in
 **Everywhere else**
 - [Telegram](docs/guides/telegram.md), with voice notes and texting you first
 - An [Echo speaker](docs/guides/echo-speaker.md) in another room
-- [Rainy Day Café](docs/guides/calls-and-cafe.md#rainy-day-café), a coffee shop game where she works shifts
 - An iPhone app ([`ios/`](ios/)) and an OpenAI-style API for chat front ends like Open WebUI
 
 ## Guides
 
 | Guide | |
 | --- | --- |
-| [Calls and Rainy Day Café](docs/guides/calls-and-cafe.md) | Talking hands-free, and playing the café with her |
+| [Hands-free calls](docs/guides/calls.md) | Talking hands-free from Marina's window, tray or phone |
 | [Letting her use your Mac](docs/guides/mac-control.md) | Commands, files, mouse and keyboard, and the safeguards |
 | [Texting on Telegram](docs/guides/telegram.md) | Setting up the bot |
 | [A speaker in another room](docs/guides/echo-speaker.md) | An Echo running TECHO5 as her ears and voice |

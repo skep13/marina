@@ -34,6 +34,7 @@ cat > "$bundle/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1.9.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Marina uses the microphone when you choose Push to talk.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Marina connects to your home voice server and workspace consoles.</string>
 </dict></plist>
 PLIST

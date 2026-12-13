@@ -127,7 +127,7 @@ http://${APPLIANCE_NAME}, http://${APPLIANCE_IP}, http://${WIRED_LL}, http://loc
 			$( [ -n "$key" ] && echo "header_up Authorization \"Bearer ${key}\"" )
 		}
 	}
-	# Marina's bridge (chat/stream, voice, moods) for apps like the café game:
+	# Marina's bridge (chat/stream, voice, moods):
 	# http://${APPLIANCE_NAME}/marina/health, /marina/chat/stream. Streams NDJSON.
 	# Her bridge only opens to its own machine or a proxy with the key, so the key
 	# goes on here, for trusted networks only.

@@ -230,6 +230,17 @@ def health():
     }
 
 
+@app.get("/v1/homelab/status")
+def homelab_status():
+    """Read-only live check of the nodes and model host for Hermes Work mode."""
+    from process.tools import lab_health
+    try:
+        return lab_health.check()
+    except Exception as e:
+        print(f"[lab] status request failed: {type(e).__name__}: {e}", flush=True)
+        return JSONResponse({"error": "The homelab status check failed."}, status_code=502)
+
+
 def _workspace_name():
     from process.tools import workspace
     return workspace.NAME if workspace.available() else None
@@ -802,6 +813,47 @@ def stage_listen(after: int = -1, timeout: float = 60.0):
 
 class ClipIn(BaseModel):
     text: str
+
+
+class TranscribeIn(BaseModel):
+    audio: str
+    filename: str = "speech.webm"
+
+
+@app.post("/v1/marina/transcribe")
+def marina_transcribe(body: TranscribeIn):
+    """Transcribe a short desktop recording without generating a reply."""
+    encoded = body.audio
+    allowed = {
+        "data:audio/webm;base64", "data:audio/mp4;base64", "data:audio/wav;base64",
+        "data:audio/ogg;base64", "data:audio/m4a;base64",
+    }
+    if "," in encoded:
+        media_type, encoded = encoded.split(",", 1)
+        if media_type not in allowed:
+            return JSONResponse({"error": "Unsupported recording format."}, status_code=415)
+    if not encoded or len(encoded) > 24_000_000:
+        return JSONResponse({"error": "Recording is empty or too large."}, status_code=413)
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error):
+        return JSONResponse({"error": "Recording data is invalid."}, status_code=400)
+    if not raw or len(raw) > 18_000_000:
+        return JSONResponse({"error": "Recording is empty or too large."}, status_code=413)
+    suffix = Path(body.filename or "speech.webm").suffix.lower()
+    if suffix not in {".webm", ".m4a", ".mp4", ".wav", ".ogg"}:
+        suffix = ".webm"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(raw)
+        path = Path(tmp.name)
+    try:
+        text = transcribe_file(whisper(), path)
+    except Exception as e:
+        print(f"[voice] transcription failed: {type(e).__name__}: {e}", flush=True)
+        return JSONResponse({"error": "Marina could not transcribe that recording."}, status_code=502)
+    finally:
+        path.unlink(missing_ok=True)
+    return {"text": text}
 
 
 @app.post("/clip/say")
