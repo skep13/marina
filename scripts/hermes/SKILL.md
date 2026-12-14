@@ -22,4 +22,22 @@ Use it when the user asks about homelab health or service availability, not on
 every chat turn. The report checks lab1, lab2, lab3, the model server and
 internet connectivity. It cannot restart services or change Proxmox guests.
 
+For anything deeper, you have root SSH to the three Proxmox nodes from the
+terminal tool: `ssh lab1`, `ssh lab2`, `ssh lab3` (192.168.1.10, .11, .13).
+
+- lab1: ct102 tailscale, ct115 agent-room, ct116 searxng, ct117 bench,
+  ct119 pi-boot, ct200 lab-panel. Small: 3.8 GB RAM.
+- lab2: VM 101 Home Assistant; the host runs `miku-rvc`.
+- lab3: Radeon 780M. ct100 marina-chat-lab3, ct110 marina-brain (llama-swap
+  on :8080, Marina's bridge `marina` on :8765), ct130 n3-studio.
+- Inside a container: `ssh lab3 'pct exec 110 -- systemctl status marina'`.
+  Lists: `pct list`, `qm list`. Health: `free -h`, `df -h`, `uptime`,
+  `journalctl -u <service> -n 50 --no-pager`.
+
+Look before you change anything, and say what you found. Restarting a service
+or container is fine when the user asks or it is clearly stuck. Before deleting,
+reinstalling, editing config, stopping Home Assistant, or rebooting a node, say
+exactly what you will run and wait for the user's yes. Never print keys,
+passwords or tokens you come across.
+
 Spotify selection uses the exact source name in Home Assistant. If it cannot see the Echo, ask the user to start Spotify on that Echo once and check again. Never send playback or change a different output on the user's behalf without their instruction.
