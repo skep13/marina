@@ -22,6 +22,7 @@ class Element {
   }
   set textContent(text) { this._text = String(text); this.children = []; }
   get textContent() { return this._text + this.children.map((child) => child.textContent).join(''); }
+  get isConnected() { return Boolean(this.parentElement); }
   get childElementCount() { return this.children.length; }
   append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
   before(...nodes) { const p = this.parentElement; if (!p) return; const i = p.children.indexOf(this); for (const n of nodes) n.parentElement = p; p.children.splice(i, 0, ...nodes); }
@@ -83,10 +84,15 @@ rpc = async (command, args) => {
   if (command === 'credentials') return {hermes:true, voice:false, guest:true};
   if (command === 'read_hermes') return {
     capabilities:{}, sessions:{sessions:[session]}, jobs:{jobs:[{name:'Backup',running:true}]},
-    messages:{messages:[{role:'assistant',content:'Saved result'}]},
+    messages:{messages:[{role:'user',content:'Check the lab'},
+      {role:'assistant',content:'',tool_calls:[{id:'call_1',function:{name:'terminal',arguments:'{"command":"free -g"}'}}]},
+      {role:'tool',tool_call_id:'call_1',content:'Mem: 23 18 0'},
+      {role:'assistant',content:'Saved result'}]},
   }[args.resource];
   if (command === 'stream_chat') {
-    for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','', 'event: hermes.status','data: {"kind":"wait","text":"Waiting for the provider"}','',
+    for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','',
+      'event: hermes.tool.progress','data: {"tool":"terminal","emoji":"💻","label":"free -g","toolCallId":"call_1","status":"running"}','',
+      'event: hermes.tool.progress','data: {"tool":"terminal","toolCallId":"call_1","status":"completed"}','', 'event: hermes.status','data: {"kind":"wait","text":"Waiting for the provider"}','',
       'data: {"choices":[{"delta":{"reasoning_content":"Check the brief first."}}]}','', 'data: {"choices":[{"delta":{"content":"**Updated**"}}]}','',
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}','','data: [DONE]','']) args.events.onmessage(line);
   }
@@ -111,7 +117,11 @@ const event = {preventDefault(){}};
   assert.equal(get('activity').textContent,'Ready');
   assert.deepEqual(get('models').children.map((entry)=>entry.textContent),['Gemma','Claude','ChatGPT','Qwen4','Qwen4 Heretic']);
   await get('chats').children[0].events.click();
-  assert.equal(get('messages').children[0].children[1].textContent,'Saved result');
+  const saved = get('messages').children[1];
+  assert.equal(saved.children.find((c)=>c.className==='message-body').textContent,'Saved result');
+  const savedStep = saved.children.find((c)=>c.className==='steps').children[0];
+  assert(savedStep.textContent.startsWith('terminal'));
+  assert(savedStep.textContent.includes('free -g') && savedStep.textContent.includes('Mem: 23 18 0'));
   get('folder-name').value = 'House';
   get('folder-form').onsubmit(event);
   get('chat-folder').value = get('chat-folder').children[1].value;
@@ -143,6 +153,14 @@ const event = {preventDefault(){}};
   assert.equal(part('message-body').textContent,'Updated');
   assert(part('thinking').textContent.includes('Check the brief first.'));
   assert(part('thinking').textContent.startsWith('Thought for'));
+  await new Promise(setImmediate);
+  const step = part('steps').children.at(-1);
+  assert(step.classes.has('done'));
+  assert(step.textContent.startsWith('💻 free -g'));
+  assert(step.textContent.includes('Mem: 23 18 0'));
+  assert.deepEqual(JSON.parse(JSON.stringify(context.historySteps([
+    {role:'assistant',tool_calls:[{id:'a',function:{name:'read_file',arguments:{path:'x.md'}}}]},
+    {role:'tool',tool_call_id:'a',content:'hello'}]))), [{id:'a',tool:'read_file',input:'x.md',output:'hello'}]);
   get('toggle').onclick();
   assert(get('sidebar').hidden);
   get('toggle').onclick();

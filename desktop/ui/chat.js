@@ -650,10 +650,23 @@ async function openChat(chat) {
   try {
     const response = await read('messages', { id: chat.id });
     if (request !== generation) return;
+    let since = [];
     for (const entry of list(response, 'messages')) {
+      since.push(entry);
       if (!['user', 'assistant'].includes(entry.role)) continue;
+      if (entry.role === 'user') since = [];
       const { text, files } = entry.role === 'user' ? fromHistory(entry.content) : { text: messageText(entry.content), files: [] };
-      if (text || files.length) addMessage(entry.role, text, false, files);
+      if (!text && !files.length) continue;
+      const body = addMessage(entry.role, text, false, files);
+      if (entry.role === 'assistant') {
+        const done = historySteps(since);
+        if (done.length) {
+          const rows = stepList(body);
+          rows.details(done);
+          rows.finish();
+        }
+        since = [];
+      }
     }
     status('Ready');
     scrollEnd();
@@ -772,6 +785,108 @@ $('composer').addEventListener('submit', async (event) => {
   await sendTurn(message, false);
 });
 
+// Her steps (a command, a file read, a search) as rows like Claude's:
+// one line each while she works, opened to show what went in and came out.
+const STEP_TEXT = 6000;
+
+function stepArgs(value) {
+  if (value == null || value === '') return '';
+  let data = value;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { return data; }
+  }
+  if (data && typeof data === 'object') {
+    const keys = Object.keys(data);
+    if (keys.length === 1 && typeof data[keys[0]] === 'string') return data[keys[0]];
+    return JSON.stringify(data, null, 2);
+  }
+  return String(data);
+}
+
+function clip(text) {
+  const value = String(text ?? '');
+  return value.length > STEP_TEXT ? value.slice(0, STEP_TEXT) + `\n… ${value.length - STEP_TEXT} more characters` : value;
+}
+
+// Pairs each tool call in a saved transcript with its result, in order.
+function historySteps(entries) {
+  const steps = [];
+  const byId = new Map();
+  for (const entry of entries) {
+    const calls = entry.role === 'assistant' && Array.isArray(entry.tool_calls) ? entry.tool_calls : [];
+    for (const call of calls) {
+      const step = {
+        id: call.id || call.tool_call_id || '',
+        tool: call.function?.name || call.name || 'tool',
+        input: stepArgs(call.function?.arguments ?? call.arguments),
+        output: null,
+      };
+      steps.push(step);
+      if (step.id) byId.set(step.id, step);
+    }
+    if (entry.role === 'tool') {
+      const step = byId.get(entry.tool_call_id) || steps.find((s) => s.output === null && (!entry.tool_name || s.tool === entry.tool_name));
+      if (step) step.output = messageText(entry.content);
+    }
+  }
+  return steps;
+}
+
+function stepList(before) {
+  const box = document.createElement('div');
+  box.className = 'steps';
+  before.before(box);
+  const rows = new Map();
+  const row = (step) => {
+    const item = document.createElement('details');
+    item.className = 'step';
+    const summary = document.createElement('summary');
+    const icon = document.createElement('span');
+    icon.className = 'step-state';
+    const text = document.createElement('span');
+    text.className = 'step-label';
+    summary.append(icon, text);
+    const input = document.createElement('pre');
+    input.className = 'step-input';
+    const output = document.createElement('pre');
+    output.className = 'step-output';
+    item.append(summary, input, output);
+    box.append(item);
+    return { item, text, input, output };
+  };
+  const fill = (entry, step) => {
+    if (step.label || (step.tool && !entry.text.textContent)) entry.text.textContent = [step.emoji, step.label || step.tool].filter(Boolean).join(' ');
+    if (step.input) entry.input.textContent = clip(step.input);
+    if (step.output != null) {
+      entry.output.textContent = clip(step.output) || '(no output)';
+      entry.item.classList.add('done');
+    }
+  };
+  return {
+    box,
+    update(step) {
+      const key = step.id || `#${rows.size}`;
+      let entry = rows.get(key);
+      if (!entry) { entry = row(); rows.set(key, entry); }
+      if (step.status === 'completed') entry.item.classList.add('done');
+      fill(entry, step);
+    },
+    // Full input and output from the saved transcript, matched by call id or order.
+    details(steps) {
+      const live = [...rows.values()];
+      steps.forEach((step, index) => {
+        const entry = (step.id && rows.get(step.id)) || live[index];
+        if (entry) fill(entry, { input: step.input, output: step.output ?? '' });
+        else this.update({ ...step, status: 'completed', output: step.output ?? '' });
+      });
+    },
+    finish() {
+      for (const entry of rows.values()) entry.item.classList.add('done');
+      if (!rows.size) box.remove();
+    },
+  };
+}
+
 // What she is doing while a reply is on its way, like a "Thinking" line:
 // a timer, the current step (model loading, a tool, a Hermes note) and,
 // opened, her reasoning as it streams. It stays as "Thought for 40s".
@@ -842,6 +957,8 @@ async function sendTurn(message, auto) {
   addMessage('user', message, false, sent);
   const reply = addMessage('assistant', '');
   const thinking = thinkingPanel(reply);
+  const steps = stepList(reply);
+  const chatId = selected;
   activity(`${APP.name} is responding…`);
   scrollEnd();
   let failed = '';
@@ -861,6 +978,8 @@ async function sendTurn(message, auto) {
         const label = frame.label || frame.tool || frame.tool_name || frame.name || 'Running a Hermes tool…';
         activity(label);
         thinking.step(label);
+        steps.update({ id: frame.toolCallId, tool: frame.tool || frame.tool_name, emoji: frame.emoji,
+          label: frame.status === 'completed' ? '' : frame.label, status: frame.status });
         return;
       }
       if (kind === 'hermes.status') {
@@ -912,6 +1031,15 @@ async function sendTurn(message, auto) {
     }
   } finally {
     thinking.end();
+    steps.finish();
+    if (steps.box.isConnected) {
+      read('messages', { id: chatId }).then((response) => {
+        const all = list(response, 'messages');
+        let start = all.length;
+        while (start > 0 && all[start - 1].role !== 'user') start--;
+        steps.details(historySteps(all.slice(start)));
+      }).catch(() => {});
+    }
     log.onscroll = null;
     if (follow) scrollEnd();
     setBusy(false);
