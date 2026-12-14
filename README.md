@@ -67,7 +67,9 @@ Her config, memory and chat history are in
 
 **Conversation**
 - Talk or type; the companion app detects when you finish, while desktop chat uses push-to-talk
-- Desktop speech is transcribed through Marina's bridge and sent to the selected Hermes model
+- Desktop speech is transcribed through Marina's bridge and sent to the selected model
+- In the desktop app, talking to her goes straight to her bridge; Claude, ChatGPT and Qwen in the picker run as [Hermes](docs/DESKTOP.md) agents
+- While a reply is on its way you see how long she's been thinking, what she's doing, and her reasoning if you open it
 - Optional wake word: "Marina, what time is it?"
 - Starts speaking before the reply is finished, and stops if you talk over her
 - Hands-free [calls](docs/guides/calls.md) from the window, the tray or a phone's browser
@@ -87,11 +89,13 @@ Her config, memory and chat history are in
 - Presentation mode and a full-screen stage view (⌘⇧F) for events
 
 **Tools**
-- Timers, reminders, clipboard, links, web search, weather
+- Timers, reminders, clipboard, links, web search (through your own SearXNG if you have one), weather
 - Knows your calendar and what's playing
 - Can [use your Mac](docs/guides/mac-control.md) with Allow and Deny for anything risky (off by default)
 - Can work on [her own Linux machine](docs/guides/her-own-machine.md): run commands, write and test code
-- Can look at your screen when you ask (off by default)
+- Each step an agent takes (a command, a file read, a search) shows as a row you can open to see what went in and came out
+- With Screen on, she sees your screen with each message, glances at it now and then from the desktop, and clicks or types only when you press Do it (off by default)
+- Can check on and look after a Proxmox homelab over SSH once you give her a key ([`scripts/hermes/lab_ssh.sh`](scripts/hermes/lab_ssh.sh))
 
 **Everywhere else**
 - [Telegram](docs/guides/telegram.md), with voice notes and texting you first
