@@ -14,6 +14,7 @@ use tauri::{
 mod credentials;
 mod github;
 mod mascot;
+mod screen;
 use credentials::{valid_key, Credential, CredentialStore};
 
 const HERMES: &str = "http://127.0.0.1:8642";
@@ -413,6 +414,44 @@ async fn speak(
     forward(response, events).await
 }
 
+/// A glance at their screen while she sits on the desktop: her bridge's
+/// marina-glance answers as herself, remembers nothing and uses no tools.
+/// Empty, or "…", when she has nothing to say about it.
+#[tauri::command]
+async fn screen_glance(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    prompt: String,
+    image: String,
+) -> Result<String, String> {
+    if prompt.len() > 2000 || !image.starts_with("data:image/jpeg;base64,") || image.len() > 6_000_000 {
+        return Err("That glance is malformed.".into());
+    }
+    let key = store
+        .read(Credential::Voice)?
+        .ok_or("Glances need her voice key (Settings).")?;
+    let response = checked(
+        client
+            .post(format!("{VOICE}/v1/chat/completions"))
+            .bearer_auth(key)
+            .timeout(Duration::from_secs(120))
+            .json(&json!({
+                "model": "marina-glance",
+                "messages": [{"role": "user", "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": image}}
+                ]}]
+            })),
+        "Her bridge",
+    )
+    .await?;
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| "Her bridge sent an invalid reply.")?;
+    Ok(body["choices"][0]["message"]["content"].as_str().unwrap_or("").to_owned())
+}
+
 #[tauri::command]
 async fn transcribe_voice(
     client: State<'_, Client>,
@@ -696,6 +735,10 @@ fn main() {
         speak,
         transcribe_voice,
         workspace,
+        screen_glance,
+        screen::screen_access,
+        screen::screen_shot,
+        screen::screen_act,
         mascot::pointer,
         mascot::screen_layout,
         mascot::mascot_open,
@@ -714,6 +757,7 @@ fn main() {
         .manage(client)
         .manage(CredentialStore::default())
         .manage(mascot::Dock::default())
+        .manage(screen::Eyes::default())
         .invoke_handler(move |invoke| {
             let label = invoke.message.webview_ref().label().to_owned();
             // Her desktop window may only move itself, read where things

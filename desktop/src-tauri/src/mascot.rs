@@ -211,7 +211,7 @@ pub struct Call {
 
 #[tauri::command]
 pub fn mascot_call(app: AppHandle, call: Call) -> Result<(), String> {
-    if !matches!(call.method.as_str(), "begin" | "chunk" | "end" | "stop" | "actText" | "act" | "unlock") {
+    if !matches!(call.method.as_str(), "begin" | "chunk" | "end" | "stop" | "actText" | "act" | "unlock" | "say") {
         return Err("Unknown call.".into());
     }
     eval_in(&app, LABEL, "__mascot.call", &json!({ "method": call.method, "args": call.args }))

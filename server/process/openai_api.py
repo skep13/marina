@@ -93,7 +93,7 @@ def _completion(cid, model, text):
     }
 
 
-def _her(body, voice=False):
+def _her(body, voice=False, use_tools=True):
     messages = [m for m in body.get("messages") or [] if isinstance(m, dict)]
     their_system = "\n\n".join(_text(m.get("content")) for m in messages
                                if m.get("role") == "system").strip()
@@ -110,7 +110,7 @@ def _her(body, voice=False):
         extra = CHAT_WINDOW + (f"\n\nThey added this for the chat:\n{their_system}"
                                if their_system else "")
     stream = llm_scr.llm_stream(last["content"], extra_system=extra,
-                                history=before[-WINDOW:])
+                                use_tools=use_tools, history=before[-WINDOW:])
     return stream, _text(last["content"]), before
 
 
@@ -210,6 +210,7 @@ def mount(app):
             {"id": "marina", "object": "model", "created": now, "owned_by": "marina"},
             {"id": "marina-voice", "object": "model", "created": now, "owned_by": "marina"},
             {"id": "marina-plain", "object": "model", "created": now, "owned_by": "marina"},
+            {"id": "marina-glance", "object": "model", "created": now, "owned_by": "marina"},
         ]}
 
     # Not async: her reply loop blocks, so this runs on the thread pool.
@@ -237,6 +238,18 @@ def mount(app):
                 return JSONResponse({"error": {"message": "The last message has to be "
                                                "from the user."}}, status_code=400)
             return JSONResponse(_completion(cid, "marina-test", reply))
+
+        if model == "marina-glance":
+            # The desktop app glancing at their screen while she's idle: her
+            # reply to what she sees, as herself, but nothing about it is
+            # remembered (a glance every few minutes would fill her memory
+            # with which app they had open).
+            stream, user_text, _before = _her(body, use_tools=False)
+            if stream is None:
+                return JSONResponse({"error": {"message": "The last message has to be from the user."}},
+                                    status_code=400)
+            print(f"[glance] {user_text[:120]}", flush=True)
+            return JSONResponse(_completion(cid, "marina-glance", "".join(stream).strip()))
 
         voice = model == "marina-voice"
         stream, user_text, _before = _her(body, voice)

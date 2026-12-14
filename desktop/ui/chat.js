@@ -1,4 +1,5 @@
 import { readAttachments } from './attachments.js';
+import { withScreen, withoutScreen, parseSteps, offerSteps, thumb, difference, glancePrompt, glanceLine } from './screen.js';
 
 const $ = (id) => document.getElementById(id);
 const { invoke, Channel } = window.__TAURI__.core;
@@ -47,6 +48,11 @@ let loadingChat = false;
 let panel = 'activity';
 let voiceRun = 0;
 let voice = localStorage.getItem('marina.voice') === 'on';
+// Screen: she sees a silent screenshot with each message, may offer steps
+// to take on it (screen.js), and glances now and then while on the desktop.
+let screenOn = localStorage.getItem('marina.screen') === 'on';
+let screenRounds = 0;
+const SCREEN_ROUNDS = 8;   // looks again after steps, at most this many times per request
 let transcribing = false;
 let recorder = null;
 let microphoneStream = null;
@@ -339,6 +345,7 @@ function withContext(message) {
     'Follow the current request above. Use the latest notes when relevant. Verify status before acting.\n' + context;
 }
 function withoutContext(text) {
+  text = withoutScreen(text);
   const index = text.lastIndexOf(memoryMarker);
   if (index === -1) return text;
   const suffix = text.slice(index + memoryMarker.length);
@@ -465,6 +472,7 @@ function addInline(container, text) {
 }
 
 function formatReply(target, content) {
+  content = parseSteps(content).text;
   const parts = content.split(/^[\t ]*```[^\n]*(?:\n|$)/m);
   const fragment = document.createDocumentFragment();
   for (let index = 0; index < parts.length; index++) {
@@ -760,20 +768,34 @@ $('composer').addEventListener('submit', async (event) => {
   const message = $('prompt').value.trim();
   if ((!message && !attachments.length) || busy || reading || loadingChat || transcribing) return;
   if (!connected) { await showSettings(); return; }
+  screenRounds = 0;
+  await sendTurn(message, false);
+});
+
+// One turn. `auto`: the look she takes after steps ran, sent by the app.
+async function sendTurn(message, auto) {
   stopSpeech();
   const run = voiceRun;
   if (voice) {
     openAudio();
     if (avatarMode) unlockAvatarAudio();
   }
-  const files = attachments;
-  addMessage('user', message, false, files);
-  const reply = addMessage('assistant', '');
-  $('prompt').value = '';
-  resizePrompt();
-  attachments = [];
-  drawAttachments();
+  const files = auto ? [] : attachments;
+  if (!auto) {
+    $('prompt').value = '';
+    resizePrompt();
+    attachments = [];
+    drawAttachments();
+  }
   setBusy(true);
+  let shot = null;
+  if (screenOn) {
+    try { shot = await invoke('screen_shot'); }
+    catch (error) { activity(String(error)); }
+  }
+  const sent = shot ? [...files, { name: 'Your screen', kind: 'image', data: shot.url }] : files;
+  addMessage('user', message, false, sent);
+  const reply = addMessage('assistant', '');
   activity(`${APP.name} is responding…`);
   scrollEnd();
   let failed = '';
@@ -808,33 +830,60 @@ $('composer').addEventListener('submit', async (event) => {
   });
   try {
     await invoke('stream_chat', {
-      guest, id: selected, turn: crypto.randomUUID(), message: withContext(message), attachments: files,
+      guest, id: selected, turn: crypto.randomUUID(),
+      message: withContext(shot ? withScreen(message, APP.name) : message), attachments: sent,
       selection: $('models').value, events,
     });
     const text = reply.textContent;
     if (failed || (!done && !finished) || !text) {
       throw new Error(failed || 'The reply ended without a complete response.');
     }
-    formatReply(reply, text);
-    addCopy(reply.parentElement, text);
+    const { text: shown, steps } = parseSteps(text);
+    formatReply(reply, shown);
+    addCopy(reply.parentElement, shown);
     activity('Reply complete');
-    rememberTurn(message, text, files);
-    if (voice) void speak(text, run);
-    else if (avatarMode) avatarApi()?.actText?.(text);
+    rememberTurn(message, shown, files);
+    if (voice) void speak(shown, run);
+    else if (avatarMode) avatarApi()?.actText?.(shown);
+    if (shot && steps.length) offerScreenSteps(reply.parentElement, shot, steps);
   } catch (error) {
     if (!reply.textContent) reply.closest('.message').remove();
     addMessage('assistant', String(error), true);
     activity('Turn interrupted');
-    if (!$('prompt').value) $('prompt').value = message;
-    resizePrompt();
-    if (!attachments.length) { attachments = files; drawAttachments(); }
+    if (!auto) {
+      if (!$('prompt').value) $('prompt').value = message;
+      resizePrompt();
+      if (!attachments.length) { attachments = files; drawAttachments(); }
+    }
   } finally {
     log.onscroll = null;
     if (follow) scrollEnd();
     setBusy(false);
     loadSessions(true).catch(() => {});
   }
-});
+}
+
+function offerScreenSteps(container, shot, steps) {
+  offerSteps(container, shot, steps, {
+    name: APP.name,
+    async run(step) {
+      if (!screenOn) throw new Error('Screen is off, so she won’t touch it.');
+      const access = await invoke('screen_access', { ask: 'control' });
+      if (!access.control) {
+        throw new Error(`Allow ${APP.name} under Privacy & Security › Accessibility in System Settings, then press Do it again.`);
+      }
+      await invoke('screen_act', { step });
+    },
+    done(labels) {
+      if (screenRounds >= SCREEN_ROUNDS || busy) return;
+      screenRounds++;
+      setTimeout(() => {
+        if (!busy && screenOn) void sendTurn(`(Done: ${labels.join('; ')}. This is the screen now. Carry on if there's more to do for what I asked, or say if it's finished.)`, true);
+      }, 900);
+    },
+  });
+  scrollEnd();
+}
 
 async function connect() {
   const target = guest;
@@ -1065,6 +1114,45 @@ $('chat-folder').onchange = () => {
   localStorage.setItem('marina.chatFolders', JSON.stringify(chatFolders));
   renderSidebar();
 };
+function setScreen(value) {
+  screenOn = value;
+  localStorage.setItem('marina.screen', screenOn ? 'on' : 'off');
+  $('screen').setAttribute('aria-pressed', String(screenOn));
+}
+$('screen').onclick = async () => {
+  setScreen(!screenOn);
+  if (!screenOn) { activity(`${APP.name} can't see your screen now.`); return; }
+  const access = await invoke('screen_access', { ask: 'see' }).catch(() => ({ see: false }));
+  activity(access.see
+    ? `${APP.name} sees your screen with each message, and glances at it now and then while she's on your desktop.`
+    : `Allow ${APP.name} under Privacy & Security › Screen Recording in System Settings, then reopen the app.`);
+};
+setScreen(screenOn);
+
+// While she sits on the desktop and nothing's going on, she glances at the
+// screen every few minutes and may say something about it (a bubble over
+// her head, and out loud with Voice on). Nothing about it is remembered.
+let nextGlance = Date.now() + 90_000;
+let lastGlance = null;
+let glancing = false;
+setInterval(async () => {
+  if (!screenOn || !mascotOut || busy || glancing || !connected || guest || Date.now() < nextGlance) return;
+  glancing = true;
+  nextGlance = Date.now() + (5 + Math.random() * 4) * 60_000;
+  try {
+    const shot = await invoke('screen_shot');
+    const now = await thumb(shot.url);
+    const change = difference(now, lastGlance);
+    if (change < 0.02) return;           // much the same as last time
+    lastGlance = now;
+    const line = glanceLine(await invoke('screen_glance', { prompt: glancePrompt, image: shot.url }));
+    if (!line || busy) return;
+    mascotCall('say', [line]);
+    if (voice) void speak(line, voiceRun);
+  } catch {}
+  finally { glancing = false; }
+}, 20_000);
+
 $('voice').onclick = () => {
   setVoice(!voice);
   if (voice) {

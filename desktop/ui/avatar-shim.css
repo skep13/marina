@@ -8,7 +8,7 @@ html.embedded, .embedded body { background: transparent; overflow: hidden; }
 /* Out on the desktop. */
 html.mascot, .mascot body { background: transparent !important; }
 /* Only her out here: none of the page's own bar, bubbles or status. */
-html.mascot body > :not(#stage):not(#mascot-menu):not(script) { display: none !important; }
+html.mascot body > :not(#stage):not(#mascot-menu):not(#mascot-bubble):not(script) { display: none !important; }
 #stage { transition: none; }
 .mascot.glitch-out #stage { animation: glitch-out .42s steps(1) forwards; }
 .mascot.glitch-in #stage { animation: glitch-in .5s steps(1) forwards; }
@@ -42,3 +42,13 @@ html.mascot body > :not(#stage):not(#mascot-menu):not(script) { display: none !i
 #mascot-menu .sizes { display: flex; gap: 4px; padding: 4px 6px; }
 #mascot-menu .sizes button { text-align: center; padding: 4px 0; }
 #mascot-menu .sizes button[aria-pressed=true] { background: #4b8bff55; }
+
+/* What she says about their screen while she sits on it. */
+#mascot-bubble {
+  position: fixed; top: 6px; left: 50%; z-index: 5; max-width: calc(100% - 16px);
+  translate: -50% -4px; opacity: 0; pointer-events: none;
+  padding: 7px 11px; border-radius: 12px; background: rgba(255, 255, 255, .94); color: #1d1d22;
+  font: 500 12.5px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; text-align: center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .22); transition: opacity .25s, translate .25s;
+}
+#mascot-bubble.show { opacity: 1; translate: -50% 0; }

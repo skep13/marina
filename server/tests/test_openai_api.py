@@ -17,7 +17,7 @@ seen = {}
 
 
 def fake_stream(user_input=None, extra_system=None, use_tools=True, history=None):
-    seen.update(user=user_input, extra=extra_system, history=history)
+    seen.update(user=user_input, extra=extra_system, history=history, tools=use_tools)
     yield "hey "
     yield "you"
 
@@ -40,7 +40,7 @@ THREAD = [
 
 def test_models_lists_her_and_plain(monkeypatch):
     ids = [m["id"] for m in client(monkeypatch).get("/v1/models").json()["data"]]
-    assert ids == ["marina", "marina-voice", "marina-plain"]
+    assert ids == ["marina", "marina-voice", "marina-plain", "marina-glance"]
 
 
 def test_thread_becomes_her_history(monkeypatch):
@@ -93,7 +93,7 @@ def test_steps_are_shown_and_not_fed_back(monkeypatch):
 
 def test_voice_answers_out_loud_without_actions(monkeypatch):
     def acting(user_input=None, extra_system=None, use_tools=True, history=None):
-        seen.update(user=user_input, extra=extra_system, history=history)
+        seen.update(user=user_input, extra=extra_system, history=history, tools=use_tools)
         yield "*waves* "
         yield "Hi there."
 
@@ -109,3 +109,17 @@ def test_voice_answers_out_loud_without_actions(monkeypatch):
     assert seen["user"] == "hello"
     assert "out loud" in seen["extra"]
     assert "timer tool" not in seen["extra"]
+
+
+def test_glance_sees_the_picture_remembers_nothing_and_uses_no_tools(monkeypatch):
+    c = client(monkeypatch)
+    remembered = []
+    monkeypatch.setattr(openai_api, "_remember", lambda *a: remembered.append(a))
+    shot = [{"type": "text", "text": "a look at their screen"},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}]
+    r = c.post("/v1/chat/completions",
+               json={"model": "marina-glance", "messages": [{"role": "user", "content": shot}]})
+    assert r.json()["choices"][0]["message"]["content"] == "hey you"
+    assert seen["user"] == shot
+    assert seen["tools"] is False
+    assert remembered == []

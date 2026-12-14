@@ -88,7 +88,20 @@ rpc = async (command, args) => {
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}','','data: [DONE]','']) args.events.onmessage(line);
   }
 };
-vm.runInNewContext(fs.readFileSync('desktop/dist/chat.js','utf8').replace(/^import.*\n/,''),context);
+vm.runInNewContext(fs.readFileSync('desktop/dist/screen.js','utf8').replace(/^export /gm,''),context);
+vm.runInNewContext(fs.readFileSync('desktop/dist/chat.js','utf8').replace(/^import.*\n/gm,''),context);
+{
+  // Her steps on the screen are read out of her reply and hidden from it.
+  const read = vm.runInContext('parseSteps', context);
+  const got = read('ok, opening it\n[[double-click 261 430]]\n[[type "hello"]]\n[[key cmd+s]]\n[[scroll up 3]]\n[[click 2000 5]]');
+  assert.equal(got.text, 'ok, opening it');
+  assert.equal(JSON.stringify(got.steps), JSON.stringify([
+    {kind:'click',x:261,y:430,count:2,right:false}, {kind:'type',text:'hello'},
+    {kind:'key',combo:'cmd+s'}, {kind:'scroll',amount:-3}]));
+  const strip = vm.runInContext('withoutContext', context);
+  assert.equal(strip(vm.runInContext('withScreen', context)('open it', 'Marina')), 'open it');
+  assert.equal(vm.runInContext('glanceLine', context)('*yawns* …'), '');
+}
 const event = {preventDefault(){}};
 (async () => {
   await new Promise(setImmediate);

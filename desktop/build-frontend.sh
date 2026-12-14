@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 dist=desktop/dist
 mkdir -p "$dist"
 rm -rf "$dist/avatar"
-cp desktop/ui/{index.html,style.css,chat.js,attachments.js,app-config.js,stars.jpg} "$dist"
+cp desktop/ui/{index.html,style.css,chat.js,attachments.js,screen.js,app-config.js,stars.jpg} "$dist"
 rm -f "$dist/icon.png" "$dist/eyes.png"
 
 # Reuse the same VRM renderer used by Marina's previous desktop app and the

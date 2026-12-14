@@ -13,7 +13,8 @@ providers:
     key_env: MARINA_BRIDGE_KEY
     default_model: marina
     models:
-      marina: {}
+      # Gemma on lab3 has her vision part loaded: send her images as they are.
+      marina: {supports_vision: true}
 model:
   provider: custom:lab3
   default: narwhal-qwen4

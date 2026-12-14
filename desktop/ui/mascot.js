@@ -375,8 +375,26 @@
   // Her voice and actions come from the chat window (mascot_call), one at a
   // time and in order.
   let chain = Promise.resolve();
+  // A remark she makes about their screen while she sits here: a speech
+  // bubble over her head for a few seconds (clicks go through it).
+  let bubbleTimer = 0;
+  function say(text) {
+    const line = String(text || '').trim().slice(0, 280);
+    let bubble = document.getElementById('mascot-bubble');
+    if (!bubble) {
+      bubble = document.createElement('div');
+      bubble.id = 'mascot-bubble';
+      bubble.setAttribute('role', 'status');
+      document.body.append(bubble);
+    }
+    clearTimeout(bubbleTimer);
+    bubble.textContent = line;
+    bubble.classList.toggle('show', !!line);
+    if (line) bubbleTimer = setTimeout(() => bubble.classList.remove('show'), Math.min(14000, 4000 + line.length * 60));
+  }
   window.__mascot = {
     call({ method, args }) {
+      if (method === 'say') { say(Array.isArray(args) ? args[0] : ''); return; }
       chain = chain.then(async () => {
         const fn = avatar()?.[method];
         if (typeof fn !== 'function') return;

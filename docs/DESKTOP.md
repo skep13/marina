@@ -327,3 +327,31 @@ How it works: `desktop/ui/mascot.js` (in her own transparent window, made
 by `src-tauri/src/mascot.rs`), with `desktop/window-list.swift` listing
 the other windows front to back (bounds only, no Screen Recording
 permission). Her log is `~/Library/Logs/marina-mascot.log`.
+
+## Letting her see and use the screen
+
+**Screen** (beside Voice in the composer) is off until you turn it on.
+
+- **Seeing.** With Screen on, a silent screenshot of the main display
+  (`screencapture -x`, no shutter sound, at most 1280 px) goes with each
+  message as "Your screen". Hermes sends it to Gemma as an image, because her
+  provider says `supports_vision: true` (`scripts/hermes/providers.yaml`).
+  lab3's llama-server has her vision part (`--mmproj`) loaded.
+- **Glances.** While she sits on the desktop and nothing else is going on,
+  she looks every 5 to 9 minutes. She skips the look if the screen has
+  barely changed. If something's worth a word, she says one short line in a
+  bubble over her head, out loud too when Voice is on. Glances go straight
+  to her bridge's `marina-glance` model. That model answers as her, without
+  her home tools, and remembers nothing.
+- **Doing.** If you ask her to do something on the screen, she answers with
+  steps like `[[click 412 230]]` (a 0 to 1000 grid over the screenshot),
+  `[[type "…"]]`, `[[key cmd+s]]` or `[[scroll down 5]]`. The steps are
+  hidden from her reply and shown as a card: the screenshot with each click
+  numbered, and **Do it**, **Do them all** and **Stop** buttons. Nothing
+  happens until you press one. After the steps run she looks again and can
+  carry on, at most 8 times for one request.
+- **Permissions.** The first time, macOS asks for **Screen Recording**
+  (reopen the app after allowing it) and, for doing, **Accessibility**.
+  Both are under System Settings › Privacy & Security.
+- **Code.** `desktop/src-tauri/src/screen.rs` (capture, permissions,
+  input events) and `desktop/ui/screen.js` (steps, card, glance helpers).
