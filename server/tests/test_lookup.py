@@ -45,3 +45,32 @@ def test_private_addresses_are_not_fetched(monkeypatch):
     for url in ("http://127.0.0.1:8765/reset", "http://192.168.1.1/",
                 "http://localhost/", "http://[::1]/", "file:///etc/passwd"):
         assert "can't be read" in lookup.read_page(url) or "Only http" in lookup.read_page(url)
+
+
+class _Reply:
+    def __init__(self, data=None, fail=False):
+        self.data, self.fail = data, fail
+
+    def raise_for_status(self):
+        if self.fail:
+            raise lookup.requests.HTTPError("502")
+
+    def json(self):
+        return self.data
+
+
+def test_search_uses_searxng_and_falls_back_to_duckduckgo(monkeypatch):
+    monkeypatch.setattr(lookup, "setting", lambda s, k, d=None: "http://searx.test:8888/"
+                        if (s, k) == ("search", "searxng_url") else d)
+    asked = []
+    monkeypatch.setattr(lookup.requests, "get", lambda url, **kw: asked.append((url, kw["params"])) or _Reply(
+        {"results": [{"title": "A <b>hit</b>", "url": "https://a.example/", "content": "about a"},
+                     {"title": "no link", "url": "javascript:x"}]}))
+    out = lookup.web_search("bbc weather")
+    assert asked == [("http://searx.test:8888/search", {"q": "bbc weather", "format": "json"})]
+    assert "1. A hit\n   https://a.example/\n   about a" in out and "javascript" not in out
+
+    monkeypatch.setattr(lookup.requests, "get", lambda url, **kw: _Reply(fail=True))
+    monkeypatch.setattr(lookup.requests, "post", lambda url, **kw: type("R", (), {
+        "raise_for_status": lambda self: None, "text": SEARCH_PAGE})())
+    assert "Example & page" in lookup.web_search("bbc weather")

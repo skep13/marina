@@ -1,7 +1,9 @@
 """Finding things out: searching the web, reading a page, the weather.
 
 These work on any bridge, Mac or server, and need no API key: search goes
-through DuckDuckGo's HTML page and the weather through Open-Meteo.
+through the home SearXNG when search.searxng_url is set (lab1 ct116),
+otherwise, or if it's down, DuckDuckGo's HTML page; the weather through
+Open-Meteo.
 
 read_page only fetches public addresses. Without that, "read
 http://192.168.1.1" would let her (or someone talking her into it) poke at
@@ -72,6 +74,32 @@ def parse_results(page, limit):
     return results
 
 
+def _searxng(query, limit):
+    """Results from the home SearXNG, or None when it isn't set up or
+    doesn't answer (the caller falls back to DuckDuckGo)."""
+    base = str(setting("search", "searxng_url", "") or "").rstrip("/")
+    if not base:
+        return None
+    try:
+        r = requests.get(f"{base}/search", params={"q": query, "format": "json"},
+                         headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+        r.raise_for_status()
+        hits = r.json().get("results") or []
+    except (requests.RequestException, ValueError) as e:
+        print(f"[tool] searxng unavailable, using duckduckgo: {e}", flush=True)
+        return None
+    results = []
+    for hit in hits:
+        url = str(hit.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        results.append({"title": _plain(str(hit.get("title") or url))[:200], "url": url,
+                        "snippet": _plain(str(hit.get("content") or ""))[:300]})
+        if len(results) >= limit:
+            break
+    return results
+
+
 def web_search(query, max_results=5):
     query = " ".join((query or "").split())
     if not query:
@@ -80,13 +108,15 @@ def web_search(query, max_results=5):
         limit = max(1, min(int(max_results), 10))
     except (TypeError, ValueError):
         limit = 5
-    try:
-        r = requests.post("https://html.duckduckgo.com/html/", data={"q": query},
-                          headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
-        r.raise_for_status()
-    except requests.RequestException as e:
-        return f"The search didn't go through: {e}"
-    results = parse_results(r.text, limit)
+    results = _searxng(query, limit)
+    if results is None:
+        try:
+            r = requests.post("https://html.duckduckgo.com/html/", data={"q": query},
+                              headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT)
+            r.raise_for_status()
+        except requests.RequestException as e:
+            return f"The search didn't go through: {e}"
+        results = parse_results(r.text, limit)
     print(f"[tool] searched for {query!r}: {len(results)} results", flush=True)
     if not results:
         return f"Nothing came up for {query!r}."
