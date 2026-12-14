@@ -156,6 +156,19 @@ kbd { margin-left: auto; font: 12px system-ui; color: var(--muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .copy { font-size: 12px; padding: 3px 7px; margin-left: -7px; }
 .message.assistant .message-body:empty::before { content: 'Thinking…'; color: var(--muted); }
+.message.assistant .thinking ~ .message-body:empty::before { content: none; }
+.thinking { color: var(--muted); font-size: 13px; margin: 2px 0 6px; }
+.thinking summary { cursor: pointer; width: fit-content; list-style: none; }
+.thinking summary::-webkit-details-marker { display: none; }
+.thinking summary::after { content: ' ›'; display: inline-block; transition: transform .15s; }
+.thinking[open] summary::after { transform: rotate(90deg); }
+.thinking.bare summary { cursor: default; }
+.thinking.bare summary::after { content: none; }
+.thinking-step { color: var(--muted); font-size: 12px; opacity: .8; margin: -4px 0 6px; }
+.thinking-step:empty { display: none; }
+.thinking-text { white-space: pre-wrap; margin-top: 6px; padding-left: 10px; border-left: 2px solid #3a3a40; max-height: 40vh; overflow: auto; font-size: 12.5px; line-height: 1.45; }
+.thinking-text:empty { display: none; }
+.thinking.bare .thinking-text { display: none; }
 .message.assistant > strong { font-size: 14px; }
 .message-body.formatted strong { font-weight: 600; }
 @container (max-width: 445px) {

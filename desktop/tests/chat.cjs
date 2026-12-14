@@ -24,6 +24,8 @@ class Element {
   get textContent() { return this._text + this.children.map((child) => child.textContent).join(''); }
   get childElementCount() { return this.children.length; }
   append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
+  before(...nodes) { const p = this.parentElement; if (!p) return; const i = p.children.indexOf(this); for (const n of nodes) n.parentElement = p; p.children.splice(i, 0, ...nodes); }
+  remove() { const p = this.parentElement; if (p) p.children = p.children.filter((c) => c !== this); }
   replaceChildren(...children) { this.children = []; this._text = ''; this.append(...children); }
   querySelectorAll(selector) {
     return this.children.flatMap((child) => [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)]);
@@ -73,7 +75,7 @@ const context = {
   window: { addEventListener(){}, innerWidth:1210, __TAURI__: { core: {invoke:(name,data)=>rpc(name,data),Channel} } },
   Option, crypto:require('node:crypto').webcrypto,
   localStorage:{removeItem:key=>memory.delete(key),getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)},
-  setInterval(){},
+  setInterval(){}, clearInterval(){},
   readAttachments:async()=>({next:[{kind:'text',name:'project/brief.md',data:'test file'}],errors:[]}),
 };
 rpc = async (command, args) => {
@@ -84,7 +86,8 @@ rpc = async (command, args) => {
     messages:{messages:[{role:'assistant',content:'Saved result'}]},
   }[args.resource];
   if (command === 'stream_chat') {
-    for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','', 'data: {"choices":[{"delta":{"content":"**Updated**"}}]}','',
+    for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','', 'event: hermes.status','data: {"kind":"wait","text":"Waiting for the provider"}','',
+      'data: {"choices":[{"delta":{"reasoning_content":"Check the brief first."}}]}','', 'data: {"choices":[{"delta":{"content":"**Updated**"}}]}','',
       'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}','','data: [DONE]','']) args.events.onmessage(line);
   }
 };
@@ -135,7 +138,11 @@ const event = {preventDefault(){}};
   const sent = calls.find(([name])=>name==='stream_chat')[1];
   assert.equal(sent.selection,'qwen4_abliterated');
   assert.equal(sent.attachments[0].name,'project/brief.md');
-  assert.equal(get('messages').children.at(-1).children[1].textContent,'Updated');
+  const turn = get('messages').children.at(-1);
+  const part = (name) => turn.children.find((child) => child.className === name);
+  assert.equal(part('message-body').textContent,'Updated');
+  assert(part('thinking').textContent.includes('Check the brief first.'));
+  assert(part('thinking').textContent.startsWith('Thought for'));
   get('toggle').onclick();
   assert(get('sidebar').hidden);
   get('toggle').onclick();
@@ -143,7 +150,7 @@ const event = {preventDefault(){}};
   get('prompt').scrollHeight=250;
   get('prompt').oninput();
   assert.equal(get('prompt').rows,8);
-  await get('messages').children.at(-1).children[2].onclick();
+  await part('copy quiet').onclick();
   assert.equal(memory.get('copied'),'**Updated**');
   assert(sent.message.includes('Echo Dot'));
   assert(!memory.has('marina.context.v1.mac'), 'file turn should not be saved');

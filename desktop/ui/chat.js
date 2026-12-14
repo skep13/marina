@@ -772,6 +772,51 @@ $('composer').addEventListener('submit', async (event) => {
   await sendTurn(message, false);
 });
 
+// What she is doing while a reply is on its way, like a "Thinking" line:
+// a timer, the current step (model loading, a tool, a Hermes note) and,
+// opened, her reasoning as it streams. It stays as "Thought for 40s".
+function thinkingPanel(reply) {
+  const box = document.createElement('details');
+  box.className = 'thinking';
+  const summary = document.createElement('summary');
+  const step = document.createElement('div');
+  step.className = 'thinking-step';
+  const text = document.createElement('div');
+  text.className = 'thinking-text';
+  box.append(summary, text);
+  reply.before(box, step);
+  const started = Date.now();
+  let label = 'Waiting for the model';
+  let answering = false;
+  const seconds = () => Math.round((Date.now() - started) / 1000);
+  const draw = () => {
+    summary.textContent = answering
+      ? `Thought for ${seconds()}s`
+      : `Thinking · ${seconds()}s`;
+    step.textContent = answering ? '' : label + '…';
+    if (!answering && seconds() >= 25 && label === 'Waiting for the model') {
+      label = 'Still waiting: the model may be loading or reading a long prompt';
+    }
+  };
+  draw();
+  const timer = setInterval(draw, 1000);
+  return {
+    step(value) { if (value) { label = String(value).replace(/…$/, ''); draw(); } },
+    reason(value) { text.textContent += value; if (label.startsWith('Waiting') || label.startsWith('Still')) { label = 'Thinking it through'; draw(); } },
+    answer() { if (!answering) { answering = true; draw(); } },
+    end() {
+      clearInterval(timer);
+      answering = true;
+      draw();
+      step.remove();
+      if (!text.textContent.trim()) {
+        box.classList.add('bare');
+        if (seconds() < 3) box.remove();
+      }
+    },
+  };
+}
+
 // One turn. `auto`: the look she takes after steps ran, sent by the app.
 async function sendTurn(message, auto) {
   stopSpeech();
@@ -796,6 +841,7 @@ async function sendTurn(message, auto) {
   const sent = shot ? [...files, { name: 'Your screen', kind: 'image', data: shot.url }] : files;
   addMessage('user', message, false, sent);
   const reply = addMessage('assistant', '');
+  const thinking = thinkingPanel(reply);
   activity(`${APP.name} is responding…`);
   scrollEnd();
   let failed = '';
@@ -812,11 +858,20 @@ async function sendTurn(message, auto) {
       const frame = JSON.parse(data);
       if (kind === 'hermes.tool.progress' || frame.type === 'hermes.tool.progress') {
         followActivity(frame.tool || frame.tool_name || frame.name || frame.label);
-        activity(frame.label || frame.tool || frame.tool_name || frame.name || 'Running a Hermes tool…');
+        const label = frame.label || frame.tool || frame.tool_name || frame.name || 'Running a Hermes tool…';
+        activity(label);
+        thinking.step(label);
+        return;
+      }
+      if (kind === 'hermes.status') {
+        thinking.step(frame.text || frame.kind);
         return;
       }
       const choice = frame.choices?.[0];
+      const reasoning = choice?.delta?.reasoning_content || choice?.delta?.reasoning;
+      if (typeof reasoning === 'string' && reasoning) thinking.reason(reasoning);
       if (choice?.delta?.content) {
+        thinking.answer();
         reply.textContent += choice.delta.content;
         if (follow) scrollEnd();
       }
@@ -856,6 +911,7 @@ async function sendTurn(message, auto) {
       if (!attachments.length) { attachments = files; drawAttachments(); }
     }
   } finally {
+    thinking.end();
     log.onscroll = null;
     if (follow) scrollEnd();
     setBusy(false);

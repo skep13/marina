@@ -18,3 +18,15 @@ providers:
 model:
   provider: custom:lab3
   default: narwhal-qwen4
+agent:
+  # Qwen4's chat template only takes low/high/xhigh, and Hermes sends
+  # "medium" by default, which lab3 refuses (400). Low is also the quick one.
+  reasoning_overrides:
+    narwhal-qwen4: low
+    qwen4: low
+    qwen4-heretic: low
+auxiliary:
+  # The chat title stays the first line of your message: no extra model call
+  # competing with the reply for lab3's one GPU.
+  title_generation:
+    model_upgrade_enabled: false
