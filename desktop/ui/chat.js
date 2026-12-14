@@ -23,6 +23,32 @@ const modelNames = {
   qwen4_abliterated: 'Qwen4 Heretic',
 };
 
+// Chats with her (Gemma) go straight to her bridge, not Hermes, so the app
+// keeps them itself: id -> {id, title, model, updated, messages}.
+const HER_CHATS = 'marina.herChats';
+const herChats = () => (guest ? {} : stored(HER_CHATS, {}));
+
+function transcript() {
+  return Array.from($('messages').children)
+    .filter((turn) => /\bmessage\b/.test(turn.className) && !/\bfailed\b/.test(turn.className))
+    .map((turn) => ({
+      role: /\buser\b/.test(turn.className) ? 'user' : 'assistant',
+      content: Array.from(turn.children).find((part) => part.className?.includes('message-body'))?.textContent || '',
+    }))
+    .filter((turn) => turn.content);
+}
+
+function saveHerChat(id) {
+  const messages = transcript().slice(-200);
+  if (!messages.length) return;
+  const chats = herChats();
+  const first = messages.find((turn) => turn.role === 'user')?.content || 'Chat';
+  chats[id] = { id, title: first.replace(/\s+/g, ' ').slice(0, 80), model: 'gemma', updated: Date.now(), messages };
+  const keep = Object.values(chats).sort((a, b) => b.updated - a.updated).slice(0, 80);
+  try { localStorage.setItem(HER_CHATS, JSON.stringify(Object.fromEntries(keep.map((chat) => [chat.id, chat])))); }
+  catch { status('Her chats are full; the oldest were not saved.'); }
+}
+
 function stored(key, fallback) {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
   catch { return fallback; }
@@ -646,6 +672,15 @@ async function openChat(chat) {
     $('prompt').focus();
     return;
   }
+  if (chat.local) {
+    for (const turn of chat.messages || []) addMessage(turn.role, turn.content);
+    loadingChat = false;
+    updateEmpty();
+    updateComposer();
+    status('Ready');
+    scrollEnd();
+    return;
+  }
   status('Loading chat…');
   try {
     const response = await read('messages', { id: chat.id });
@@ -690,7 +725,10 @@ async function loadSessions(reset = false) {
     .filter((entry) => /^[A-Za-z0-9_-]{1,128}$/.test(entry.id || '') && ownChat(entry.id));
   const byId = new Map((reset ? [] : sessions).map((entry) => [entry.id, entry]));
   for (const entry of page) byId.set(entry.id, entry);
-  sessions = [...byId.values()];
+  const mine = Object.values(herChats()).filter((chat) => !byId.has(chat.id) || byId.get(chat.id).local)
+    .sort((a, b) => b.updated - a.updated).map((chat) => ({ ...chat, local: true }));
+  for (const chat of mine) byId.delete(chat.id);
+  sessions = [...mine, ...byId.values()];
   offset += list(response, 'sessions').length;
   $('more').hidden = !(response?.has_more ?? (page.length === 50));
   renderSidebar();
@@ -954,6 +992,8 @@ async function sendTurn(message, auto) {
     catch (error) { activity(String(error)); }
   }
   const sent = shot ? [...files, { name: 'Your screen', kind: 'image', data: shot.url }] : files;
+  const direct = $('models').value === 'gemma' && !guest;
+  const history = direct ? transcript() : [];
   addMessage('user', message, false, sent);
   const reply = addMessage('assistant', '');
   const thinking = thinkingPanel(reply);
@@ -1003,11 +1043,17 @@ async function sendTurn(message, auto) {
     }
   });
   try {
-    await invoke('stream_chat', {
-      guest, id: selected, turn: crypto.randomUUID(),
-      message: withContext(shot ? withScreen(message, APP.name) : message), attachments: sent,
-      selection: $('models').value, events,
-    });
+    if (direct) {
+      await invoke('stream_her', {
+        history, message: shot ? withScreen(message, APP.name) : message, attachments: sent, events,
+      });
+    } else {
+      await invoke('stream_chat', {
+        guest, id: selected, turn: crypto.randomUUID(),
+        message: withContext(shot ? withScreen(message, APP.name) : message), attachments: sent,
+        selection: $('models').value, events,
+      });
+    }
     const text = reply.textContent;
     if (failed || (!done && !finished) || !text) {
       throw new Error(failed || 'The reply ended without a complete response.');
@@ -1016,6 +1062,7 @@ async function sendTurn(message, auto) {
     formatReply(reply, shown);
     addCopy(reply.parentElement, shown);
     activity('Reply complete');
+    if (direct) saveHerChat(chatId);
     rememberTurn(message, shown, files);
     if (voice) void speak(shown, run);
     else if (avatarMode) avatarApi()?.actText?.(shown);
@@ -1032,7 +1079,7 @@ async function sendTurn(message, auto) {
   } finally {
     thinking.end();
     steps.finish();
-    if (steps.box.isConnected) {
+    if (!direct && steps.box.isConnected) {
       read('messages', { id: chatId }).then((response) => {
         const all = list(response, 'messages');
         let start = all.length;

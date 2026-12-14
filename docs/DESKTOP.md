@@ -83,6 +83,12 @@ Restart Marina after editing. The model must also be listed under that
 provider in Hermes (`scripts/hermes/providers.yaml`, applied by
 `configure.py`).
 
+Gemma is the exception: talking to her skips Hermes. The app sends the chat
+straight to her bridge (the voice URL, with the voice key) as model `marina`,
+and the bridge keeps her persona and memory and hands real work to Forge. The
+app saves those chats itself (`marina.herChats` in its local storage), so they
+still list in the sidebar; `models.json` doesn't change where Gemma goes.
+
 ## Shared desktop memory
 
 Open **Memory** in the sidebar. Shared memory is on by default. Notes,

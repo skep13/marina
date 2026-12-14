@@ -341,6 +341,47 @@ async fn stream_chat(
     forward(checked(request, "Hermes").await?, events).await
 }
 
+#[derive(Deserialize)]
+struct Said {
+    role: String,
+    content: String,
+}
+
+/// Talking to her (Gemma) goes straight to her bridge, without Hermes: she
+/// keeps her own persona and memory there and hands real work to Forge, so
+/// Hermes's agent prompt and tool loop only made her slow.
+#[tauri::command]
+async fn stream_her(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    history: Vec<Said>,
+    message: String,
+    attachments: Vec<Attachment>,
+    events: Channel<String>,
+) -> Result<(), String> {
+    let key = store
+        .read(Credential::Voice)?
+        .ok_or("Talking to her needs her bridge key (Settings › Voice key).")?;
+    let mut size = 0;
+    let mut messages = Vec::new();
+    for said in history.iter().rev().take(40).rev() {
+        if !matches!(said.role.as_str(), "user" | "assistant") {
+            return Err("The chat history is malformed.".into());
+        }
+        size += said.content.len();
+        if size > 400_000 {
+            break;
+        }
+        messages.push(json!({ "role": said.role, "content": said.content }));
+    }
+    messages.push(json!({ "role": "user", "content": user_content(message, attachments)? }));
+    let request = client
+        .post(format!("{VOICE}/v1/chat/completions"))
+        .bearer_auth(key)
+        .json(&json!({ "model": "marina", "stream": true, "messages": messages }));
+    forward(checked(request, "Her bridge").await?, events).await
+}
+
 #[tauri::command]
 async fn extract_document(format: String, encoded: String) -> Result<String, String> {
     if !matches!(format.as_str(), "pdf" | "docx" | "rtf") || encoded.len() > 10_700_000 {
@@ -731,6 +772,7 @@ fn main() {
         set_credential,
         read_hermes,
         stream_chat,
+        stream_her,
         extract_document,
         speak,
         transcribe_voice,

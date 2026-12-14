@@ -89,7 +89,7 @@ rpc = async (command, args) => {
       {role:'tool',tool_call_id:'call_1',content:'Mem: 23 18 0'},
       {role:'assistant',content:'Saved result'}]},
   }[args.resource];
-  if (command === 'stream_chat') {
+  if (command === 'stream_chat' || command === 'stream_her') {
     for (const line of ['event: hermes.tool.progress','data: {"tool":"computer_use"}','',
       'event: hermes.tool.progress','data: {"tool":"terminal","emoji":"💻","label":"free -g","toolCallId":"call_1","status":"running"}','',
       'event: hermes.tool.progress','data: {"tool":"terminal","toolCallId":"call_1","status":"completed"}','', 'event: hermes.status','data: {"kind":"wait","text":"Waiting for the provider"}','',
@@ -175,7 +175,7 @@ const event = {preventDefault(){}};
   const sendText = async text => {
     get('prompt').value = text;
     await get('composer').events.submit(event);
-    return calls.filter(([name])=>name==='stream_chat').at(-1)[1];
+    return calls.filter(([name])=>name==='stream_chat' || name==='stream_her').at(-1)[1];
   };
   await sendText('Remember that the test server uses staging');
   await sendText('Todo: Review the layout');
@@ -183,6 +183,14 @@ const event = {preventDefault(){}};
   for (const choice of get('models').children) {
     get('models').value = choice.value;
     const request = await sendText('What remains?');
+    if (choice.value === 'gemma') {
+      assert.equal(calls.at(-1)[0] === 'stream_her' || calls.some(([name])=>name==='stream_her'), true);
+      assert.equal(request.message, 'What remains?');
+      assert(Array.isArray(request.history));
+      const saved = Object.values(JSON.parse(memory.get('marina.herChats')));
+      assert(saved.some((chat) => chat.messages.at(-1).content === 'Updated' && chat.messages.some((turn) => turn.content === 'What remains?')));
+      continue;
+    }
     assert.equal(request.selection,choice.value);
     assert(request.message.includes('the test server uses staging'));
     assert(request.message.includes('Review the layout'));
@@ -195,6 +203,8 @@ const event = {preventDefault(){}};
   await sendText('Desktop sign-in updated');
   get('models').value = 'gemma';
   for (let i = 0; i < 6; i++) await sendText('Follow-up ' + i);
+  const herTurn = calls.filter(([name])=>name==='stream_her').at(-1)[1];
+  assert.equal(JSON.stringify(herTurn.history.slice(-2).map((turn)=>turn.content)), '["Follow-up 4","Updated"]');
   const carried = context.withContext('Continue');
   assert(carried.includes('Wake handling updated') && carried.includes('Desktop sign-in updated'));
   assert(carried.includes('9452b3a') && carried.includes('desktop/connect-vm.sh'));
