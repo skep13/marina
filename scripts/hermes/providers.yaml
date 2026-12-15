@@ -4,10 +4,13 @@ providers:
     key_env: LAB3_KEY
     default_model: narwhal-qwen4
     models:
-      narwhal-qwen4: {context_length: 131072}
+      # Hermes summarises a chat's older turns at 3/4 of this. lab3 reads
+      # prompts slowly (a cold 13.6k took 5 minutes), so Qwen4 chats are
+      # summarised around 37k tokens instead of letting them grow to ~98k.
+      narwhal-qwen4: {context_length: 49152}
       narwhal: {}
-      qwen4: {context_length: 131072}
-      qwen4-heretic: {context_length: 131072}
+      qwen4: {context_length: 49152}
+      qwen4-heretic: {context_length: 49152}
   marina:
     api: http://192.168.1.15:8765/v1
     key_env: MARINA_BRIDGE_KEY

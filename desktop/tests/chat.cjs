@@ -26,7 +26,16 @@ class Element {
   get childElementCount() { return this.children.length; }
   append(...children) { for (const child of children) { child.parentElement = this; this.children.push(child); } }
   before(...nodes) { const p = this.parentElement; if (!p) return; const i = p.children.indexOf(this); for (const n of nodes) n.parentElement = p; p.children.splice(i, 0, ...nodes); }
-  remove() { const p = this.parentElement; if (p) p.children = p.children.filter((c) => c !== this); }
+  remove() { const p = this.parentElement; if (p) p.children = p.children.filter((c) => c !== this); this.parentElement = null; }
+  after(...nodes) { const p = this.parentElement; if (!p) return; const i = p.children.indexOf(this); for (const n of nodes) n.parentElement = p; p.children.splice(i + 1, 0, ...nodes); }
+  get nextElementSibling() { if (this._next) return this._next; const p = this.parentElement; return p ? p.children[p.children.indexOf(this) + 1] ?? null : null; }
+  set nextElementSibling(value) { this._next = value; }
+  get previousElementSibling() { const p = this.parentElement; return p ? p.children[p.children.indexOf(this) - 1] ?? null : null; }
+  querySelector(selector) {
+    const match = (child) => selector.startsWith('.') ? child.className?.split(' ').includes(selector.slice(1)) : child.tag === selector;
+    for (const child of this.children) { if (match(child)) return child; const deep = child.querySelector(selector); if (deep) return deep; }
+    return null;
+  }
   replaceChildren(...children) { this.children = []; this._text = ''; this.append(...children); }
   querySelectorAll(selector) {
     return this.children.flatMap((child) => [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)]);
@@ -76,15 +85,16 @@ const context = {
   window: { addEventListener(){}, innerWidth:1210, __TAURI__: { core: {invoke:(name,data)=>rpc(name,data),Channel} } },
   Option, crypto:require('node:crypto').webcrypto,
   localStorage:{removeItem:key=>memory.delete(key),getItem:key=>memory.get(key),setItem:(key,value)=>memory.set(key,value)},
-  setInterval(){}, clearInterval(){},
+  setInterval(){}, clearInterval(){}, performance, console,
   readAttachments:async()=>({next:[{kind:'text',name:'project/brief.md',data:'test file'}],errors:[]}),
 };
 rpc = async (command, args) => {
   calls.push([command,args]);
   if (command === 'credentials') return {hermes:true, voice:false, guest:true};
   if (command === 'read_hermes') return {
-    capabilities:{}, sessions:{sessions:[session]}, jobs:{jobs:[{name:'Backup',running:true}]},
-    messages:{messages:[{role:'user',content:'Check the lab'},
+    session:{session:{id:'x', input_tokens:1000*calls.filter(([n])=>n==='stream_chat').length, output_tokens:40*calls.filter(([n])=>n==='stream_chat').length}},
+    capabilities:{}, sessions:{object:'list',data:[session],has_more:false}, jobs:{jobs:[{name:'Backup',running:true}]},
+    messages:{object:'list',data:[{role:'user',content:'Check the lab'},
       {role:'assistant',content:'',tool_calls:[{id:'call_1',function:{name:'terminal',arguments:'{"command":"free -g"}'}}]},
       {role:'tool',tool_call_id:'call_1',content:'Mem: 23 18 0'},
       {role:'assistant',content:'Saved result'}]},
@@ -158,6 +168,9 @@ const event = {preventDefault(){}};
   assert(step.classes.has('done'));
   assert(step.textContent.startsWith('💻 free -g'));
   assert(step.textContent.includes('Mem: 23 18 0'));
+  assert.equal(context.toolOutput('{"output": "Mem: 23Gi\\n", "exit_code": 0, "error": null}'), 'Mem: 23Gi');
+  assert.equal(context.toolOutput('{"output": "", "exit_code": 255, "error": null}'), '(exit code 255)');
+  assert.equal(vm.runInContext('label', context)({id:'x', title:'', preview:'Check   the lab'}), 'Check the lab');
   assert.deepEqual(JSON.parse(JSON.stringify(context.historySteps([
     {role:'assistant',tool_calls:[{id:'a',function:{name:'read_file',arguments:{path:'x.md'}}}]},
     {role:'tool',tool_call_id:'a',content:'hello'}]))), [{id:'a',tool:'read_file',input:'x.md',output:'hello'}]);
@@ -170,6 +183,10 @@ const event = {preventDefault(){}};
   assert.equal(get('prompt').rows,8);
   await part('copy quiet').onclick();
   assert.equal(memory.get('copied'),'**Updated**');
+  // Time and size: Hermes's running totals give this turn's share.
+  assert.match(part('reply-meta').textContent, /^Qwen4 Heretic · [\d.]+s · 1\.0k in · 40 out$/);
+  assert.equal(context.replyMeta({model:'qwen4',total:19900,first:4100,input:13643,output:212,cached:12142}),
+    'Qwen4 · 20s, first word 4.1s · 14k in, 89% cached · 212 out');
   assert(sent.message.includes('Echo Dot'));
   assert(!memory.has('marina.context.v1.mac'), 'file turn should not be saved');
   const sendText = async text => {
@@ -196,6 +213,50 @@ const event = {preventDefault(){}};
     assert(request.message.includes('Review the layout'));
     assert.equal(context.fromHistory(request.message).text, 'What remains?');
     assert.equal(context.fromHistory([{text:request.message}]).text, 'What remains?');
+  }
+  {
+    // Retry in a Hermes chat: a new session (a branch) carrying the turns before it.
+    await get('new').onclick();
+    get('models').value = 'claude';
+    await sendText('First question');
+    await sendText('Second question');
+    const firstId = calls.filter(([name])=>name==='stream_chat').at(-1)[1].id;
+    const reply = get('messages').children.at(-1);
+    await reply.children.find((c)=>c.textContent==='Retry').onclick();
+    await new Promise(setImmediate);
+    const retried = calls.filter(([name])=>name==='stream_chat').at(-1)[1];
+    assert.notEqual(retried.id, firstId);
+    const recap = context.splitRecap(retried.message);
+    assert.equal(JSON.stringify(recap.turns.map((t)=>t.content)), '["First question","Updated"]');
+    assert(recap.text.startsWith('Second question'));
+    assert.equal(context.withoutContext(retried.message), 'Second question');
+    assert.equal(get('messages').children.filter((c)=>/user/.test(c.className)).length, 2);
+    assert(get('title').textContent.endsWith('· branch'));
+    // Edit: the bubble becomes a box; sending replaces that turn and what followed.
+    const mine = get('messages').children.filter((c)=>/user/.test(c.className)).at(-1);
+    mine.children.find((c)=>c.textContent==='Edit').onclick();
+    const editor = mine.children.find((c)=>c.className==='editor');
+    editor.children[0].value = 'Second question, reworded';
+    await editor.children[1].onclick();
+    await new Promise(setImmediate);
+    const edited = calls.filter(([name])=>name==='stream_chat').at(-1)[1];
+    assert.equal(context.withoutContext(edited.message), 'Second question, reworded');
+    assert.equal(context.splitRecap(edited.message).turns.length, 2);
+    const users = get('messages').children.filter((c)=>/user/.test(c.className));
+    assert.equal(JSON.stringify(users.map((u)=>u.children.find((c)=>c.className==='message-body').textContent)), '["First question","Second question, reworded"]');
+    // Her chats rewind in place: same chat, shorter history.
+    await get('new').onclick();
+    get('models').value = 'gemma';
+    await sendText('One');
+    await sendText('Two');
+    const herBefore = calls.filter(([name])=>name==='stream_her').length;
+    await get('messages').children.at(-1).children.find((c)=>c.textContent==='Retry').onclick();
+    await new Promise(setImmediate);
+    const herRetry = calls.filter(([name])=>name==='stream_her').at(-1)[1];
+    assert.equal(calls.filter(([name])=>name==='stream_her').length, herBefore + 1);
+    assert.equal(herRetry.message, 'Two');
+    assert.equal(JSON.stringify(herRetry.history.map((t)=>t.content)), '["One","Updated"]');
+    assert.equal(get('messages').children.length, 4);
   }
   get('models').value = 'claude';
   await sendText('Wake handling updated');

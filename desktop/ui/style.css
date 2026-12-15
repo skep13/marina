@@ -291,3 +291,13 @@ body:has(.browsing.expanded) .sidebar { display: none; }
 .step-input::before { content: 'Input'; display: block; color: var(--muted); font-size: 10.5px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em; }
 .step-output::before { content: 'Output'; display: block; color: var(--muted); font-size: 10.5px; margin-bottom: 3px; text-transform: uppercase; letter-spacing: .04em; }
 .message.assistant .steps ~ .message-body:empty::before { content: none; }
+.reply-meta { margin-left: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.message.user { position: relative; }
+.message.user > .copy.edit { position: absolute; left: -46px; bottom: 4px; margin: 0; opacity: 0; transition: opacity .15s; }
+.message.user:hover > .copy.edit, .message.user > .copy.edit:focus-visible { opacity: 1; }
+.message.user:has(.editor) { width: min(86%, 640px); }
+.editor { display: grid; grid-template-columns: 1fr auto auto; gap: 6px; align-items: end; }
+.edit-box { grid-column: 1 / -1; width: 100%; box-sizing: border-box; resize: vertical; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.editor .copy { margin: 0; }
+.editor .copy:first-of-type { grid-column: 2; }
+.copy.primary-quiet { color: var(--focus); }

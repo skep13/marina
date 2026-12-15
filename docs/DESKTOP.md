@@ -89,6 +89,24 @@ and the bridge keeps her persona and memory and hands real work to Forge. The
 app saves those chats itself (`marina.herChats` in its local storage), so they
 still list in the sidebar; `models.json` doesn't change where Gemma goes.
 
+## Retry, edit and reply details
+
+Every reply has **Retry**, and your messages have **Edit** on hover (Enter
+sends, Esc cancels). The turn and everything after it are replaced. Her
+chats just continue without them. Hermes can't drop turns from a saved
+session, so in a Claude, ChatGPT or Qwen chat Retry and Edit start a branch:
+a new session, titled "… · branch", whose first message carries the earlier
+turns (hidden in the app, shown as turns when you reopen it). The original
+chat stays in the sidebar.
+
+Under each reply is the model, how long it took (and when the first word
+came, if that was much sooner), the tokens it read, how much came from cache
+and the tokens it wrote. For an agent turn the counts cover every step, so a
+long tool loop shows up as a large "in" figure.
+
+Hermes summarises a Qwen4 chat's older turns once its prompt reaches about
+37k tokens (3/4 of the 49k `context_length` set in `providers.yaml`).
+
 ## Shared desktop memory
 
 Open **Memory** in the sidebar. Shared memory is on by default. Notes,

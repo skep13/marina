@@ -70,6 +70,7 @@ Her config, memory and chat history are in
 - Desktop speech is transcribed through Marina's bridge and sent to the selected model
 - In the desktop app, talking to her goes straight to her bridge; Claude, ChatGPT and Qwen in the picker run as [Hermes](docs/DESKTOP.md) agents
 - While a reply is on its way you see how long she's been thinking, what she's doing, and her reasoning if you open it
+- Retry any reply or edit and resend any message; each reply shows the model, time taken and tokens used
 - Optional wake word: "Marina, what time is it?"
 - Starts speaking before the reply is finished, and stops if you talk over her
 - Hands-free [calls](docs/guides/calls.md) from the window, the tray or a phone's browser

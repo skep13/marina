@@ -39,6 +39,7 @@ enum Resource {
     Capabilities,
     Sessions,
     Messages,
+    Session,
     Jobs,
 }
 
@@ -300,6 +301,7 @@ async fn read_hermes(
             "/api/sessions/{}/messages?include_compacted=true&inline_images=false",
             session_id(id.as_deref())?
         ),
+        Resource::Session => format!("/api/sessions/{}", session_id(id.as_deref())?),
         Resource::Jobs => "/api/jobs".into(),
     };
     checked(
@@ -332,6 +334,7 @@ async fn stream_chat(
         "model": model,
         "provider": provider,
         "stream": true,
+        "stream_options": { "include_usage": true },
         "messages": [{ "role": "user", "content": content }]
     });
     let request = hermes(&client, &store, Method::POST, "/v1/chat/completions", guest)?
@@ -378,7 +381,12 @@ async fn stream_her(
     let request = client
         .post(format!("{VOICE}/v1/chat/completions"))
         .bearer_auth(key)
-        .json(&json!({ "model": "marina", "stream": true, "messages": messages }));
+        .json(&json!({
+            "model": "marina",
+            "stream": true,
+            "stream_options": { "include_usage": true },
+            "messages": messages
+        }));
     forward(checked(request, "Her bridge").await?, events).await
 }
 

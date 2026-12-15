@@ -99,6 +99,12 @@ if [[ "${1:-}" == --subscriptions ]]; then
 fi
 
 [[ -s "$archive" ]] || { printf '%s\n' "Build Marina with desktop/build-mac.sh first." >&2; exit 1; }
+# The archive is whatever was built last: refuse one older than the app's code.
+newer="$(find desktop/ui desktop/src-tauri/src desktop/src-tauri/Cargo.toml -type f -newer "$archive" -print -quit)"
+if [[ -n "$newer" ]]; then
+  printf '%s\n' "$newer changed after the last build. Run desktop/build-mac.sh first." >&2
+  exit 1
+fi
 stage="$(mktemp -d /tmp/marina-install.XXXXXX)"
 cleanup() { rm -rf "$stage"; }
 trap cleanup EXIT

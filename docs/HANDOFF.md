@@ -100,7 +100,7 @@ with this status, this status wins.
          api: http://192.168.1.15:8080/v1
          key_env: LAB3_KEY        # the value goes in /Users/agent/.hermes/.env
          models:
-           narwhal-qwen4: { context_length: 131072 }
+           narwhal-qwen4: { context_length: 49152 }   # Hermes summarises older turns at 3/4 of this
      ```
    - To switch model in a chat: `/model <name> --provider <p>`.
 5. **Home controls.**

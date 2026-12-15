@@ -7,14 +7,15 @@ let guest = localStorage.getItem('marina.target') === 'guest';
 $('guest-indicator').hidden = !guest;
 const chatKey = id => guest ? 'guest:' + id : id;
 const read = (resource, options = {}) => invoke('read_hermes', { resource, guest, ...options });
-const list = (payload, key) => Array.isArray(payload) ? payload : (payload?.[key] ?? []);
+// Hermes answers lists as {object: 'list', data: [...]}; older builds used a named key.
+const list = (payload, key) => Array.isArray(payload) ? payload : (payload?.[key] ?? payload?.data ?? []);
 const status = (text) => { $('activity').textContent = text; $('activity').title = text; };
 const APP = { name: 'Marina', sessions: 'marina-', ...window.APP };
 const freshId = () => APP.sessions + crypto.randomUUID();
 // Another build of the app keeps its own chats ("app-" prefix); Marina
 // shows the rest, as before.
 const ownChat = (id) => (APP.sessions.startsWith('app-') ? id.startsWith(APP.sessions) : !id.startsWith('app-'));
-const label = (chat) => withoutContext(String(chat.title || chat.display_title || chat.first_message || 'Untitled chat'));
+const label = (chat) => titles[chat.id] || withoutContext(String(chat.title || chat.display_title || chat.first_message || chat.preview || 'Untitled chat')).replace(/\s+/g, ' ').trim() || 'Untitled chat';
 const modelNames = {
   gemma: 'Gemma',
   claude: 'Claude',
@@ -34,6 +35,7 @@ function transcript() {
     .map((turn) => ({
       role: /\buser\b/.test(turn.className) ? 'user' : 'assistant',
       content: Array.from(turn.children).find((part) => part.className?.includes('message-body'))?.textContent || '',
+      meta: Array.from(turn.children).find((part) => part.className === 'reply-meta')?.textContent || undefined,
     }))
     .filter((turn) => turn.content);
 }
@@ -47,6 +49,42 @@ function saveHerChat(id) {
   const keep = Object.values(chats).sort((a, b) => b.updated - a.updated).slice(0, 80);
   try { localStorage.setItem(HER_CHATS, JSON.stringify(Object.fromEntries(keep.map((chat) => [chat.id, chat])))); }
   catch { status('Her chats are full; the oldest were not saved.'); }
+}
+
+// Retry and edit in a Hermes chat start a branch: Hermes cannot drop turns
+// from a saved session, so the new session gets the earlier turns once, as a
+// prefix on its first message. The app hides it and shows them as turns.
+const RECAP_START = '[Earlier in this chat, carried over to a new branch. Background only; answer the message after it.]\n';
+const RECAP_END = '\n[End of earlier turns]\n\n';
+const RECAP_TURNS = 24;
+const RECAP_CHARS = 6000;
+function withRecap(message, turns) {
+  if (!turns?.length) return message;
+  const kept = turns.slice(-RECAP_TURNS).map(({ role, content }) => ({
+    role, content: content.length > RECAP_CHARS ? content.slice(0, RECAP_CHARS) + '…' : content,
+  }));
+  return RECAP_START + JSON.stringify(kept) + RECAP_END + message;
+}
+function splitRecap(text) {
+  text = String(text);
+  if (!text.startsWith(RECAP_START)) return { turns: [], text };
+  const end = text.indexOf(RECAP_END);
+  if (end === -1) return { turns: [], text: '' };
+  try {
+    const turns = JSON.parse(text.slice(RECAP_START.length, end))
+      .filter((turn) => ['user', 'assistant'].includes(turn?.role) && typeof turn.content === 'string');
+    return { turns, text: text.slice(end + RECAP_END.length) };
+  } catch {
+    return { turns: [], text: text.slice(end + RECAP_END.length) };
+  }
+}
+// Branch titles: Hermes titles a chat by its first line, the recap marker.
+const TITLES = 'marina.titles';
+const titles = stored(TITLES, {});
+function nameChat(id, title) {
+  titles[id] = title;
+  const keep = Object.entries(titles).slice(-300);
+  try { localStorage.setItem(TITLES, JSON.stringify(Object.fromEntries(keep))); } catch {}
 }
 
 function stored(key, fallback) {
@@ -371,7 +409,7 @@ function withContext(message) {
     'Follow the current request above. Use the latest notes when relevant. Verify status before acting.\n' + context;
 }
 function withoutContext(text) {
-  text = withoutScreen(text);
+  text = withoutScreen(splitRecap(text).text);
   const index = text.lastIndexOf(memoryMarker);
   if (index === -1) return text;
   const suffix = text.slice(index + memoryMarker.length);
@@ -590,7 +628,12 @@ function addMessage(role, text, failed = false, files = []) {
     row.append(...files.map((file) => chip(file)));
     message.append(row);
   }
-  if (text && role === 'assistant' && !failed) addCopy(message, text);
+  if (role === 'user') {
+    message.turn = { message: text, files };
+    if (text) addEdit(message);
+  }
+  if (text && role === 'assistant' && !failed) addActions(message, text);
+  else if (failed) addRetry(message);
   $('messages').append(message);
   updateEmpty();
   return body;
@@ -611,6 +654,107 @@ function addCopy(message, text) {
     setTimeout(() => { button.textContent = 'Copy'; }, 1800);
   };
   message.append(button);
+}
+
+function quietButton(text, aria, onclick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'copy quiet';
+  button.textContent = text;
+  button.setAttribute('aria-label', aria);
+  button.onclick = onclick;
+  return button;
+}
+
+// Copy, Retry and, when known, how long it took and how big it was.
+function addActions(message, text, meta) {
+  addCopy(message, text);
+  addRetry(message);
+  if (meta) {
+    const line = document.createElement('span');
+    line.className = 'reply-meta';
+    line.textContent = meta;
+    message.append(line);
+  }
+}
+
+function addRetry(message) {
+  message.append(quietButton('Retry', 'Retry this reply', () => {
+    let turn = message.previousElementSibling;
+    while (turn && !turn.turn) turn = turn.previousElementSibling;
+    if (turn) void resend(turn, turn.turn.message, turn.turn.files);
+  }));
+}
+
+function addEdit(message) {
+  const button = quietButton('Edit', 'Edit and resend', () => {
+    if (busy || message.querySelector('textarea')) return;
+    const body = message.querySelector('.message-body');
+    const box = document.createElement('textarea');
+    box.className = 'edit-box';
+    box.value = message.turn.message;
+    box.rows = Math.min(10, Math.max(2, box.value.split('\n').length));
+    const send = quietButton('Send', 'Send the edited message', () => {
+      const text = box.value.trim();
+      if (text) void resend(message, text, message.turn.files);
+    });
+    send.classList.add('primary-quiet');
+    const cancel = quietButton('Cancel', 'Cancel editing', () => {
+      editor.remove();
+      body.hidden = false;
+      button.hidden = false;
+    });
+    const editor = document.createElement('div');
+    editor.className = 'editor';
+    editor.append(box, send, cancel);
+    box.onkeydown = (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send.onclick(); }
+      if (event.key === 'Escape') cancel.onclick();
+    };
+    body.hidden = true;
+    button.hidden = true;
+    body.after(editor);
+    box.focus();
+  });
+  button.classList.add('edit');
+  message.append(button);
+}
+
+// The turns shown before `turn`, oldest first.
+function turnsBefore(turn) {
+  const earlier = [];
+  for (let node = turn.previousElementSibling; node; node = node.previousElementSibling) earlier.unshift(node);
+  return earlier
+    .filter((node) => /\bmessage\b/.test(node.className) && !/\bfailed\b/.test(node.className))
+    .map((node) => ({
+      role: /\buser\b/.test(node.className) ? 'user' : 'assistant',
+      content: Array.from(node.children).find((part) => part.className?.includes('message-body'))?.textContent || '',
+    }))
+    .filter((said) => said.content);
+}
+
+// Send `turn` again (Retry) or with new text (Edit): it and everything after
+// it go. Her chats just continue without them; a Hermes chat branches.
+async function resend(turn, message, files) {
+  if (busy || loadingChat) return;
+  const earlier = turnsBefore(turn);
+  const usable = (files || []).filter((file) => file.data);
+  if (usable.length < (files || []).length) status('Files from a saved chat are not sent again; attach them anew if needed.');
+  for (let node = turn; node;) { const next = node.nextElementSibling; node.remove(); node = next; }
+  const direct = $('models').value === 'gemma' && !guest;
+  if (!direct) {
+    const title = $('title').textContent;
+    selected = freshId();
+    selectedModels[chatKey(selected)] = $('models').value;
+    try { localStorage.setItem('marina.models', JSON.stringify(selectedModels)); } catch {}
+    if (earlier.length) {
+      const start = title === 'New chat' ? earlier.find((said) => said.role === 'user')?.content || message : title;
+      nameChat(selected, start.replace(/ · branch$/, '').replace(/\s+/g, ' ').slice(0, 70) + ' · branch');
+      $('title').textContent = titles[selected];
+    }
+  }
+  updateEmpty();
+  await sendTurn(message, false, { files: usable, recap: direct ? [] : earlier });
 }
 
 function resizePrompt() {
@@ -673,7 +817,15 @@ async function openChat(chat) {
     return;
   }
   if (chat.local) {
-    for (const turn of chat.messages || []) addMessage(turn.role, turn.content);
+    for (const turn of chat.messages || []) {
+      const body = addMessage(turn.role, turn.content);
+      if (turn.meta && turn.role === 'assistant') {
+        const line = document.createElement('span');
+        line.className = 'reply-meta';
+        line.textContent = turn.meta;
+        body.parentElement.append(line);
+      }
+    }
     loadingChat = false;
     updateEmpty();
     updateComposer();
@@ -689,7 +841,11 @@ async function openChat(chat) {
     for (const entry of list(response, 'messages')) {
       since.push(entry);
       if (!['user', 'assistant'].includes(entry.role)) continue;
-      if (entry.role === 'user') since = [];
+      if (entry.role === 'user') {
+        since = [];
+        const raw = Array.isArray(entry.content) ? entry.content.find((part) => typeof part.text === 'string')?.text : entry.content;
+        for (const said of splitRecap(raw || '').turns) addMessage(said.role, said.content);
+      }
       const { text, files } = entry.role === 'user' ? fromHistory(entry.content) : { text: messageText(entry.content), files: [] };
       if (!text && !files.length) continue;
       const body = addMessage(entry.role, text, false, files);
@@ -841,6 +997,18 @@ function stepArgs(value) {
   return String(data);
 }
 
+// The terminal tool answers {"output": "...", "exit_code": 0, "error": null}:
+// show the output itself, with the exit code or error only when they matter.
+function toolOutput(value) {
+  if (typeof value !== 'string' || !value.startsWith('{')) return value;
+  try {
+    const result = JSON.parse(value);
+    if (typeof result?.output !== 'string') return value;
+    const notes = [result.exit_code ? `exit code ${result.exit_code}` : '', result.error ? String(result.error) : ''].filter(Boolean);
+    return [result.output.trimEnd(), ...notes.map((note) => `(${note})`)].filter(Boolean).join('\n');
+  } catch { return value; }
+}
+
 function clip(text) {
   const value = String(text ?? '');
   return value.length > STEP_TEXT ? value.slice(0, STEP_TEXT) + `\n… ${value.length - STEP_TEXT} more characters` : value;
@@ -896,7 +1064,7 @@ function stepList(before) {
     if (step.label || (step.tool && !entry.text.textContent)) entry.text.textContent = [step.emoji, step.label || step.tool].filter(Boolean).join(' ');
     if (step.input) entry.input.textContent = clip(step.input);
     if (step.output != null) {
-      entry.output.textContent = clip(step.output) || '(no output)';
+      entry.output.textContent = clip(toolOutput(step.output)) || '(no output)';
       entry.item.classList.add('done');
     }
   };
@@ -970,16 +1138,45 @@ function thinkingPanel(reply) {
   };
 }
 
+const tokens = (n) => (n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
+const secs = (ms) => (ms >= 10000 ? Math.round(ms / 1000) : (ms / 1000).toFixed(1)) + 's';
+
+// Token counts from a Hermes session record, whatever it calls them.
+function sessionCounts(record) {
+  const source = record?.session ?? record ?? {};
+  const pick = (...keys) => {
+    for (const key of keys) if (Number.isFinite(source[key])) return source[key];
+    return null;
+  };
+  return {
+    input: pick('input_tokens', 'prompt_tokens', 'total_input_tokens'),
+    output: pick('output_tokens', 'completion_tokens', 'total_output_tokens'),
+    cached: pick('cache_read_tokens', 'cached_tokens', 'cache_read_input_tokens'),
+  };
+}
+
+// "Qwen4 · 19.9s, first word 4.1s · 13.6k in, 89% cached · 212 out"
+function replyMeta({ model, total, first, input, output, cached }) {
+  const parts = [modelNames[model] || model];
+  parts.push(first != null && total - first > 1500 ? `${secs(total)}, first word ${secs(first)}` : secs(total));
+  if (input) parts.push(tokens(input) + ' in' + (cached ? `, ${Math.round((100 * cached) / input)}% cached` : ''));
+  if (output) parts.push(tokens(output) + ' out');
+  return parts.join(' · ');
+}
+
 // One turn. `auto`: the look she takes after steps ran, sent by the app.
-async function sendTurn(message, auto) {
+// `options.files` (Retry/Edit) sends those instead of the composer's, and
+// `options.recap` carries earlier turns into a new Hermes branch.
+async function sendTurn(message, auto, options = {}) {
   stopSpeech();
   const run = voiceRun;
   if (voice) {
     openAudio();
     if (avatarMode) unlockAvatarAudio();
   }
-  const files = auto ? [] : attachments;
-  if (!auto) {
+  const resent = Boolean(options.files);
+  const files = auto ? [] : resent ? options.files : attachments;
+  if (!auto && !resent) {
     $('prompt').value = '';
     resizePrompt();
     attachments = [];
@@ -999,6 +1196,11 @@ async function sendTurn(message, auto) {
   const thinking = thinkingPanel(reply);
   const steps = stepList(reply);
   const chatId = selected;
+  const model = $('models').value;
+  const started = performance.now();
+  let first = null;
+  let usage = null;
+  const before = direct ? null : read('session', { id: chatId }).catch(() => null);
   activity(`${APP.name} is responding…`);
   scrollEnd();
   let failed = '';
@@ -1013,6 +1215,7 @@ async function sendTurn(message, auto) {
     if (data === '[DONE]') { done = true; return; }
     try {
       const frame = JSON.parse(data);
+      if (frame.usage || frame.timings) usage = { ...usage, ...frame.usage, timings: frame.timings ?? usage?.timings };
       if (kind === 'hermes.tool.progress' || frame.type === 'hermes.tool.progress') {
         followActivity(frame.tool || frame.tool_name || frame.name || frame.label);
         const label = frame.label || frame.tool || frame.tool_name || frame.name || 'Running a Hermes tool…';
@@ -1028,8 +1231,9 @@ async function sendTurn(message, auto) {
       }
       const choice = frame.choices?.[0];
       const reasoning = choice?.delta?.reasoning_content || choice?.delta?.reasoning;
-      if (typeof reasoning === 'string' && reasoning) thinking.reason(reasoning);
+      if (typeof reasoning === 'string' && reasoning) { first ??= performance.now() - started; thinking.reason(reasoning); }
       if (choice?.delta?.content) {
+        first ??= performance.now() - started;
         thinking.answer();
         reply.textContent += choice.delta.content;
         if (follow) scrollEnd();
@@ -1050,7 +1254,7 @@ async function sendTurn(message, auto) {
     } else {
       await invoke('stream_chat', {
         guest, id: selected, turn: crypto.randomUUID(),
-        message: withContext(shot ? withScreen(message, APP.name) : message), attachments: sent,
+        message: withContext(withRecap(shot ? withScreen(message, APP.name) : message, options.recap)), attachments: sent,
         selection: $('models').value, events,
       });
     }
@@ -1060,7 +1264,18 @@ async function sendTurn(message, auto) {
     }
     const { text: shown, steps } = parseSteps(text);
     formatReply(reply, shown);
-    addCopy(reply.parentElement, shown);
+    const total = performance.now() - started;
+    const counts = { input: usage?.prompt_tokens ?? usage?.timings?.prompt_n ?? null,
+      output: usage?.completion_tokens ?? usage?.timings?.predicted_n ?? null,
+      cached: usage?.prompt_tokens_details?.cached_tokens ?? usage?.timings?.cache_n ?? null };
+    if (counts.input != null && usage?.timings?.cache_n != null && usage?.prompt_tokens == null) counts.input += counts.cached;
+    if (before && counts.input == null) {
+      // Hermes keeps running totals per chat: this turn is the difference.
+      const [was, now] = await Promise.all([before, read('session', { id: chatId }).catch(() => null)]);
+      const a = sessionCounts(was), b = sessionCounts(now);
+      for (const key of ['input', 'output', 'cached']) if (b[key] != null) counts[key] = b[key] - (a[key] ?? 0);
+    }
+    addActions(reply.parentElement, shown, replyMeta({ model, total, first, ...counts }));
     activity('Reply complete');
     if (direct) saveHerChat(chatId);
     rememberTurn(message, shown, files);
