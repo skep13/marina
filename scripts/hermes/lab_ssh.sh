@@ -1,6 +1,6 @@
 #!/bin/sh
 # Gives Hermes (the Mac's `agent` account) its own SSH key for the homelab.
-# Run with sudo. It makes the key if there is none, names lab1-lab3 in the
+# Run with sudo. It makes the key if there is none, names lab1-lab4 in the
 # agent's SSH config, trusts their host keys, and leaves the PUBLIC key at
 # /tmp/marina-lab.pub for adding to the nodes. The private key never leaves
 # /Users/agent/.ssh.
@@ -22,6 +22,10 @@ fi
 
 CONFIG=$SSH_DIR/config
 touch "$CONFIG"
+if ! grep -q "^Host lab4" "$CONFIG"; then
+  # Older config without lab4: drop the old block so the new one replaces it.
+  sed -i '' '/^# marina-lab/,/^  ConnectTimeout 8$/d' "$CONFIG"
+fi
 if ! grep -q "^# marina-lab" "$CONFIG"; then
   cat >> "$CONFIG" <<'EOF'
 # marina-lab: Hermes's homelab access (scripts/hermes/lab_ssh.sh)
@@ -31,7 +35,9 @@ Host lab2
   HostName 192.168.1.11
 Host lab3
   HostName 192.168.1.13
-Host lab1 lab2 lab3
+Host lab4
+  HostName 192.168.1.66
+Host lab1 lab2 lab3 lab4
   User root
   IdentityFile ~/.ssh/id_ed25519_lab
   IdentitiesOnly yes
@@ -42,7 +48,7 @@ fi
 
 KNOWN=$SSH_DIR/known_hosts
 touch "$KNOWN"
-for ip in 192.168.1.10 192.168.1.11 192.168.1.13; do
+for ip in 192.168.1.10 192.168.1.11 192.168.1.13 192.168.1.66; do
   ssh-keygen -F "$ip" -f "$KNOWN" >/dev/null 2>&1 || ssh-keyscan -T 5 -t ed25519 "$ip" 2>/dev/null >> "$KNOWN"
 done
 

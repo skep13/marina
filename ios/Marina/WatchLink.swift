@@ -32,6 +32,7 @@ final class WatchLink: NSObject, ObservableObject {
     static let labs: [(name: String, host: String)] = [
         ("lab1", "192.168.1.10"),
         ("lab3", "192.168.1.13"),
+        ("lab4", "192.168.1.66"),
         ("desktop", "192.168.1.131"),
     ]
 

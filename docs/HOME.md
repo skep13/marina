@@ -8,14 +8,15 @@ description: How Jacob's house and homelab are wired: lights, TVs, Apple TV, Ech
 Set up 2026-12-12. Keys are files; never print them, only use them.
 
 ## Machines (Proxmox cluster "Homelab", corosync over Tailscale)
-- **lab1** 192.168.1.10 (Tailscale 100.99.101.124, 2 votes). 750 GB drive at /mnt/storage (Jacob's files; media in /mnt/storage/Media).
-  - ct118 "media" 192.168.1.65: Plex (not set up yet; libraries /media/Anime, /media/Films, /media/TV) and **atv-cast** on :8790.
+- **lab1** 192.168.1.10 (Tailscale 100.99.101.124). New i3-6100 box since 2026-12-15; only ct102 tailscale left on it since 2026-12-16.
+  - ct118 "media" (atv-cast, Plex) was destroyed on 2026-12-13, so the Apple TV picker below is down until it's rebuilt.
+- **lab4** 192.168.1.66 (Tailscale 100.127.119.7). The old lab1 box (i5-6500, 3.8 GB, 700 GB HDD). ct115 agent-room (roomofais.xyz), ct116 searxng (192.168.1.138:8888), ct117 bench, ct119 pi-boot, ct200 lab-panel.
 - **lab2** ThinkPad T470, 192.168.1.11 (Tailscale 100.66.213.42). Screen off, lid ignored, powers back on when on AC.
   - VM 101 **Home Assistant** at http://192.168.1.234 (port 80, not 8123).
   - Voice satellite: BOYA BY-V wireless mic (USB) → `marina-wake` (local Whisper, wakes on "Marina") → `wyoming-satellite` → HA pipeline "Marina".
   - Speaks through the **Echo Dot-8UU** over Bluetooth (`/usr/local/bin/marina-speaker`, falls back to the ThinkPad speaker).
 - **lab3** 192.168.1.13 (Tailscale 100.82.175.98). ct110 192.168.1.15: llama-swap :8080 (qwen4, qwen4-heretic, marina models) and Marina's bridge :8765.
-- **ai-cloud** 100.120.142.50, cluster member.
+- **ai-cloud** 100.120.142.50, cluster member. Five nodes, one vote each: any three keep the cluster working.
 
 ## Devices in Home Assistant
 | Say | Entity | Notes |

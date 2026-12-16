@@ -1,7 +1,7 @@
 """Finding things out: searching the web, reading a page, the weather.
 
 These work on any bridge, Mac or server, and need no API key: search goes
-through the home SearXNG when search.searxng_url is set (lab1 ct116),
+through the home SearXNG when search.searxng_url is set (lab4 ct116),
 otherwise, or if it's down, DuckDuckGo's HTML page; the weather through
 Open-Meteo.
 

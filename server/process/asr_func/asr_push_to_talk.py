@@ -39,7 +39,7 @@ def build_model():
 
 # Words Whisper mishears unless it's told about them: names, machines,
 # projects. `asr.vocabulary` in the config adds to these.
-VOCABULARY = ["Marina", "Jacob", "lab1", "lab2", "lab3", "Proxmox", "Tailscale",
+VOCABULARY = ["Marina", "Jacob", "lab1", "lab2", "lab3", "lab4", "Proxmox", "Tailscale",
               "Forge", "Room of AIs", "Arty", "Songbird", "Kokoro", "llama"]
 
 

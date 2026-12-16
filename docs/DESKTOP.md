@@ -317,7 +317,7 @@ is switched off; that PC is gone.
 ## Checking the homelab
 
 The Hermes `marina-home` skill includes a read-only live check for lab1, lab2,
-lab3, the model server and internet connectivity. Run it when asked about
+lab3, lab4, the model server and internet connectivity. Run it when asked about
 service health; it does not start, stop or modify guests. `scripts/hermes/configure.py`
 installs the helper under the agent user's Hermes skills. Deploy the
 `/v1/homelab/status` route in `server/marina_server.py` to the lab3 Marina

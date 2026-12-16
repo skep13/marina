@@ -164,7 +164,8 @@ with this status, this status wins.
 | Machine | Address | Role |
 |---|---|---|
 | Mac (this one) | Tailscale | project machine; runs Hermes (user `agent`) and Marina.app |
-| lab1 | Proxmox | ct115 hub; ct118 **media** at 192.168.1.65 (atv-cast, Plex); 750 GB disk at `/mnt/storage/Media`, mounted in ct118 as `/media` |
+| lab1 | 192.168.1.10 | Proxmox; ct102 tailscale only since 2026-12-16 (new i3-6100 box). ct118 media is gone (see above) and the 750 GB disk is now lab4's |
+| lab4 | 192.168.1.66 | Proxmox (old lab1 box, i5-6500, 3.8 GB); ct115 hub, ct116 searxng, ct117 bench, ct119 pi-boot, ct200 lab-panel |
 | lab2 ThinkPad | 192.168.1.11 | Proxmox; **Home Assistant VM 101** at 192.168.1.234; voice satellite; screen off, lid ignored, powers on with AC |
 | lab3 | 192.168.1.15 | models: llama server on :8080 (Qwen4, Heretic) and **Marina's bridge ct110** on :8765 |
 

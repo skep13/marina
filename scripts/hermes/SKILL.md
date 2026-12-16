@@ -19,14 +19,16 @@ reachable, or why a homelab service is slow, run the read-only live check:
 - `python3 ~/.hermes/skills/smart-home/marina-home/lab_status.py`
 
 Use it when the user asks about homelab health or service availability, not on
-every chat turn. The report checks lab1, lab2, lab3, the model server and
+every chat turn. The report checks lab1, lab2, lab3, lab4, the model server and
 internet connectivity. It cannot restart services or change Proxmox guests.
 
-For anything deeper, you have root SSH to the three Proxmox nodes from the
-terminal tool: `ssh lab1`, `ssh lab2`, `ssh lab3` (192.168.1.10, .11, .13).
+For anything deeper, you have root SSH to the four Proxmox nodes from the
+terminal tool: `ssh lab1`, `ssh lab2`, `ssh lab3`, `ssh lab4` (192.168.1.10, .11,
+.13, .66).
 
-- lab1: ct102 tailscale, ct115 agent-room, ct116 searxng, ct117 bench,
-  ct119 pi-boot, ct200 lab-panel. Small: 3.8 GB RAM.
+- lab1: ct102 tailscale. Mostly free since 2026-12-16 (i3-6100, 7.6 GB RAM).
+- lab4: ct115 agent-room, ct116 searxng, ct117 bench, ct119 pi-boot,
+  ct200 lab-panel. Small: 3.8 GB RAM, slow hard drive.
 - lab2: VM 101 Home Assistant; the host runs `miku-rvc`.
 - lab3: Radeon 780M. ct100 marina-chat-lab3, ct110 marina-brain (llama-swap
   on :8080, Marina's bridge `marina` on :8765), ct130 n3-studio.

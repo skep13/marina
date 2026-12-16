@@ -1,5 +1,5 @@
 """Web search for Narwhal's lab3 models, through the homelab's own SearXNG
-(lab1 CT 116), so nothing leaves the network but the search itself.
+(lab4 CT 116), so nothing leaves the network but the search itself.
 
 The model gets two tools: web_search (titles, links and snippets) and
 open_page (the readable text of one result). open_page only fetches public

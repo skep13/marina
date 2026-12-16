@@ -1,4 +1,4 @@
-"""How the lab is doing: lab1, lab2, lab3 and the internet.
+"""How the lab is doing: lab1, lab2, lab3, lab4 and the internet.
 
 Checked from where the bridge runs (ct110 on lab3), so lab3's own numbers
 are first-hand: its temperatures (the container can read the host's hwmon),
@@ -43,6 +43,7 @@ IGNORE_UNITS = set(_cfg.get("ignore_units") or ["casper-md5check.service"])
 LLAMA = str(_cfg.get("llama_url") or "http://127.0.0.1:8080/health")
 MACHINES = _cfg.get("machines") or [
     {"name": "lab1", "host": "192.168.1.10", "port": 8006},
+    {"name": "lab4", "host": "192.168.1.66", "port": 8006},
     {"name": "lab3", "host": "192.168.1.13", "port": 8006},
 ]
 
@@ -320,8 +321,8 @@ def start(announce):
 
 SPECS = [
     ("lab_status", lab_status, {
-        "description": "Check on their homelab right now: whether lab1, lab2 and "
-                       "lab3 are up, their temperatures, disks and load, whether the "
+        "description": "Check on their homelab right now: whether lab1, lab2, "
+                       "lab3 and lab4 are up, their temperatures, disks and load, whether the "
                        "model server answers, and whether the internet works. Use for "
                        "'is everything OK at home?' and before blaming the lab for "
                        "something.",
