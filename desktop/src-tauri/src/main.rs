@@ -26,7 +26,9 @@ const GUEST: &str = "http://127.0.0.1:18642";
 // for Keychain items and settings.
 const VOICE: &str = match option_env!("APP_VOICE_URL") {
     Some(url) => url,
-    None => "http://192.168.1.15:8765",
+    // lab3 over the Tailscale tunnel (com.skep13.marina.lab3-tunnel): the Mac
+    // on Wi-Fi cannot reach 192.168.1.15:8765 directly.
+    None => "http://127.0.0.1:18765",
 };
 pub const APP_ID: &str = match option_env!("APP_ID") {
     Some(id) => id,
@@ -36,6 +38,7 @@ pub const APP_ID: &str = match option_env!("APP_ID") {
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Resource {
+    JobRuns,
     Capabilities,
     Sessions,
     Messages,
@@ -330,7 +333,8 @@ async fn read_hermes(
             session_id(id.as_deref())?
         ),
         Resource::Session => format!("/api/sessions/{}", session_id(id.as_deref())?),
-        Resource::Jobs => "/api/jobs".into(),
+        Resource::Jobs => "/api/jobs?include_disabled=true".into(),
+        Resource::JobRuns => "/api/sessions?source=cron&limit=100".into(),
     };
     checked(
         hermes(&client, &store, Method::GET, &path, guest)?.timeout(Duration::from_secs(12)),
@@ -340,6 +344,68 @@ async fn read_hermes(
     .json()
     .await
     .map_err(|_| "Hermes returned an invalid response.".into())
+}
+
+/// Work mode's scheduled jobs: Hermes's cron API. New jobs keep their
+/// results in Hermes (each run is a "cron" session the app can open).
+#[derive(Deserialize)]
+struct NewJob {
+    name: String,
+    schedule: String,
+    prompt: String,
+}
+
+#[tauri::command]
+async fn job_action(
+    client: State<'_, Client>,
+    store: State<'_, CredentialStore>,
+    guest: Option<bool>,
+    action: String,
+    id: Option<String>,
+    job: Option<NewJob>,
+) -> Result<Value, String> {
+    let job_id = || {
+        id.as_deref()
+            .filter(|id| !id.is_empty() && id.len() <= 64 && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-'))
+            .ok_or_else(|| String::from("Invalid job ID."))
+    };
+    let request = match action.as_str() {
+        "create" => {
+            let job = job.ok_or("No job to create.")?;
+            let (name, schedule, prompt) = (job.name.trim(), job.schedule.trim(), job.prompt.trim());
+            if name.is_empty() || schedule.is_empty() || prompt.is_empty() {
+                return Err("A job needs a name, a time and what to do.".into());
+            }
+            if name.len() > 200 || schedule.len() > 120 || prompt.len() > 5000 {
+                return Err("That job is too long.".into());
+            }
+            hermes(&client, &store, Method::POST, "/api/jobs", guest)?
+                .json(&json!({ "name": name, "schedule": schedule, "prompt": prompt, "deliver": "local" }))
+        }
+        "pause" | "resume" | "run" => hermes(
+            &client,
+            &store,
+            Method::POST,
+            &format!("/api/jobs/{}/{action}", job_id()?),
+            guest,
+        )?,
+        "delete" => hermes(&client, &store, Method::DELETE, &format!("/api/jobs/{}", job_id()?), guest)?,
+        _ => return Err("Unknown job action.".into()),
+    };
+    let response = request
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|_| String::from("Hermes is unreachable or timed out."))?;
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        return Ok(body);
+    }
+    // Hermes explains a bad schedule ("Invalid duration ...") in its error;
+    // show that rather than a generic failure.
+    let said = body["error"].as_str().unwrap_or("The request was rejected.");
+    Err(format!("Hermes ({}): {}", status.as_u16(), said.chars().take(300).collect::<String>()))
 }
 
 #[tauri::command]
@@ -598,6 +664,36 @@ enum WorkspaceSurface {
     Vm,
 }
 
+/// Marina's shared Fedora desktop (VM 103) through noVNC. The Screen Sharing
+/// password is read here from ~/.marina-desk/screen-sharing-password and put in
+/// the URL fragment, which the browser never sends to the server, so the VM
+/// tab connects without asking. The page never sees it as an address either:
+/// the "url" action drops fragments.
+const DESK_VIEW: &str = "http://marina-desk.local:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1";
+
+fn desk_url() -> Result<Url, String> {
+    let mut url = Url::parse(DESK_VIEW).map_err(|e| e.to_string())?;
+    let file = std::path::Path::new(&std::env::var("HOME").unwrap_or_default())
+        .join(".marina-desk/screen-sharing-password");
+    if let Ok(secret) = std::fs::read_to_string(file) {
+        let secret = secret.trim();
+        if !secret.is_empty() {
+            let encoded: String = secret
+                .bytes()
+                .map(|b| {
+                    if b.is_ascii_alphanumeric() {
+                        (b as char).to_string()
+                    } else {
+                        format!("%{b:02X}")
+                    }
+                })
+                .collect();
+            url.set_fragment(Some(&format!("password={encoded}")));
+        }
+    }
+    Ok(url)
+}
+
 fn is_workspace_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
@@ -611,6 +707,10 @@ struct ViewFrame {
     y: f64,
     width: f64,
     height: f64,
+    /// The page's own height (window.innerHeight). The window reports its
+    /// whole frame, title bar included, so the difference is how far the
+    /// page starts below the window's top edge.
+    page: Option<f64>,
 }
 
 #[tauri::command]
@@ -642,7 +742,10 @@ async fn workspace(
         return existing
             .ok_or("View closed")?
             .url()
-            .map(|url| url.to_string())
+            .map(|mut url| {
+                url.set_fragment(None);
+                url.to_string()
+            })
             .map_err(err);
     }
     let f = frame.ok_or("Missing workspace size")?;
@@ -660,9 +763,18 @@ async fn workspace(
     {
         return Err("Resize the workspace to display the page.".into());
     }
-    let pos = LogicalPosition::new(f.x, f.y);
+    // Child views are placed in the window's frame, which on macOS includes
+    // the title bar, while the page measures from below it: without this the
+    // view sat a title bar too high, over the address bar.
+    let bar = f.page.map_or(0., |page| size.height - page);
+    if std::env::var_os("MARINA_DEBUG_VIEWS").is_some() {
+        eprintln!("workspace frame y={} page={:?} window={} bar={bar}", f.y, f.page, size.height);
+    }
+    let pos = LogicalPosition::new(f.x, f.y + bar.clamp(0., 60.));
     let dim = LogicalSize::new(f.width, f.height);
-    let url = if action == "navigate" {
+    let url = if action == "desk" {
+        Some(desk_url()?)
+    } else if action == "navigate" {
         let url = Url::parse(address.as_deref().unwrap_or("").trim())
             .map_err(|_| "Enter a web address.")?;
         if !is_workspace_url(&url) {
@@ -679,7 +791,7 @@ async fn workspace(
         })
         .map_err(err)?;
         match action.as_str() {
-            "navigate" => view.navigate(url.ok_or("Missing address")?),
+            "navigate" | "desk" => view.navigate(url.ok_or("Missing address")?),
             "back" => view.eval("window.history.back()"),
             "forward" => view.eval("window.history.forward()"),
             "reload" => view.reload(),
@@ -809,6 +921,7 @@ fn main() {
         works_on,
         set_works_on,
         read_hermes,
+        job_action,
         stream_chat,
         stream_her,
         extract_document,

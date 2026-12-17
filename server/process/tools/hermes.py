@@ -298,6 +298,143 @@ def start(announce):
         _watch()
 
 
+# ---- scheduled jobs and where she works ------------------------------------
+# Jobs are Hermes's own cron jobs, so they show up in the Marina app's Work
+# mode ("Scheduled jobs") next to ones made there or by asking Hermes.
+
+JOB_BRIEF = ("\n\n(Scheduled by Marina for Jacob. This runs on its own with no chat "
+             "history. If it needs a screen, apps or files, first check "
+             "`python3 ~/.hermes/skills/smart-home/marina-home/desk.py where` and work on "
+             "that computer. Finish with a few plain sentences on what you did.)")
+
+
+def _said(e):
+    """Hermes's own reason for a rejected request ("Invalid duration ..."), if any."""
+    if isinstance(e, urllib.error.HTTPError) and e.code == 400:
+        try:
+            return str(json.loads(e.read() or b"{}").get("error") or "")[:300]
+        except (ValueError, OSError):
+            return ""
+    return ""
+
+
+def _when(iso):
+    if not iso:
+        return ""
+    try:
+        from datetime import datetime
+        moment = datetime.fromisoformat(str(iso)).astimezone()
+    except ValueError:
+        return str(iso)
+    return moment.strftime("%a %d %b at %H:%M").replace(" 0", " ")
+
+
+def schedule_job(name, when, task):
+    """Make a Hermes cron job: once ("in 30m", "2026-12-24 09:00") or repeating."""
+    name, when, task = (name or "").strip(), (when or "").strip(), (task or "").strip()
+    if not name or not when or len(task) < 10:
+        return "A job needs a short name, when to run, and the whole task."
+    if not available():
+        return "Hermes isn't set up for me yet (no API key on this side)."
+    try:
+        out = _call("POST", "/api/jobs", {"name": name[:200], "schedule": when[:120],
+                                          "prompt": (task + JOB_BRIEF)[:5000], "deliver": "local"})
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        why = _said(e)
+        if why:
+            return (f"Hermes didn't take that time: {why} Use 'in 30m', 'every 2h', "
+                    "'every day 9am', 'every weekday 8am', 'every monday 9am', or a date "
+                    "like '2026-12-24 09:00'.")
+        return _fail(e)
+    job = out.get("job") or {}
+    if not job.get("id"):
+        return "Hermes didn't make the job."
+    nxt = _when(job.get("next_run_at"))
+    return (f"Scheduled '{job.get('name', name)}' ({job.get('schedule_display', when)})"
+            + (f", next run {nxt}" if nxt else "") + ". It's in the app's Work mode under "
+            "Scheduled jobs, where its results show up too.")
+
+
+def scheduled_jobs():
+    if not available():
+        return "Hermes isn't set up for me yet (no API key on this side)."
+    try:
+        jobs = _call("GET", "/api/jobs?include_disabled=true").get("jobs") or []
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    if not jobs:
+        return "No scheduled jobs."
+    lines = []
+    for j in jobs:
+        state = "paused" if j.get("enabled") is False and j.get("state") != "completed" else j.get("state") or ""
+        nxt = _when(j.get("next_run_at")) if state not in ("paused", "completed") else ""
+        last = f", last run {j.get('last_status')}" if j.get("last_status") else ""
+        lines.append(f"- {j.get('name')} [{j.get('id')}]: {j.get('schedule_display', '')}, {state}"
+                     + (f", next {nxt}" if nxt else "") + last)
+    return "\n".join(lines)
+
+
+def cancel_job(job):
+    """Delete a job by its id or (part of) its name."""
+    want = (job or "").strip()
+    if not want:
+        return "Which job? Give its name or id."
+    try:
+        jobs = _call("GET", "/api/jobs?include_disabled=true").get("jobs") or []
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    hits = [j for j in jobs if j.get("id") == want] or \
+           [j for j in jobs if want.lower() in str(j.get("name", "")).lower()]
+    if not hits:
+        return "No job matches that. " + scheduled_jobs()
+    if len(hits) > 1:
+        return "More than one job matches; say which: " + ", ".join(
+            f"{j.get('name')} [{j.get('id')}]" for j in hits)
+    try:
+        _call("DELETE", f"/api/jobs/{hits[0]['id']}")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    return f"Deleted the job '{hits[0].get('name')}'."
+
+
+DESK = "python3 ~/.hermes/skills/smart-home/marina-home/desk.py"
+
+
+def set_works_on(target):
+    """Flip the Works on switch (a file on the Mac) through a quick Hermes run."""
+    target = (target or "").strip().lower()
+    target = {"vm": "fedora", "linux": "fedora", "desk": "fedora", "macbook": "mac"}.get(target, target)
+    if target not in ("mac", "fedora"):
+        return "Say 'mac' or 'fedora'."
+    if not available():
+        return "Hermes isn't set up for me yet (no API key on this side)."
+    provider, model = MODELS["chatgpt"]
+    try:
+        run = _call("POST", "/v1/runs", {
+            "provider": provider, "model": model,
+            "input": f"Run exactly this one terminal command and nothing else: {DESK} use {target}\n"
+                     "Then reply with its output, word for word."},
+            headers={"Idempotency-Key": uuid.uuid4().hex})
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return _fail(e)
+    run_id = run.get("run_id")
+    deadline = time.time() + 40
+    while run_id and time.time() < deadline:
+        time.sleep(3)
+        try:
+            out = _status(run_id)
+        except (urllib.error.URLError, OSError, ValueError):
+            continue
+        if out.get("status") in TERMINAL:
+            text = str(out.get("output") or "")
+            expect = "the fedora desktop" if target == "fedora" else "this mac"
+            if out.get("status") == "completed" and expect in text.lower():
+                return ("Done: computer work now goes to the Fedora desktop."
+                        if target == "fedora" else "Done: computer work now happens on the Mac.")
+            return "Hermes couldn't flip the switch: " + text[:200]
+    return f"Switching to {'Fedora' if target == 'fedora' else 'the Mac'}; Hermes is still on it."
+
+
 SPECS = [
     ("hermes_task", hermes_task, {
         "description": "Hand a bigger job to Hermes, the agent on their Mac: coding (fix, "
@@ -321,4 +458,33 @@ SPECS = [
         "description": "Stop a task you gave Hermes.",
         "parameters": {"type": "object", "properties": {"run_id": {"type": "string"}},
                        "required": ["run_id"]}}),
+    ("schedule_job", schedule_job, {
+        "description": "Schedule work for later or on a repeat: Hermes does it at that time "
+                       "(on the computer, the web, files, the lab). Use for 'in 20 minutes do X', "
+                       "'every weekday at 8 check Y', 'tonight at 11 back up Z'. A plain "
+                       "reminder that only rings is set_timer instead. Only say it's scheduled "
+                       "after this returns that it is.",
+        "parameters": {"type": "object", "properties": {
+            "name": {"type": "string", "description": "A few words, e.g. 'Morning lab check'."},
+            "when": {"type": "string", "description":
+                "'in 30m', 'in 2h' (once); 'every 2h', 'every day 9am', 'every weekday 8am', "
+                "'every monday 9am', a cron line like '0 18 * * *' (repeat); or a date "
+                "like '2026-12-24 09:00' (once, UK time)."},
+            "task": {"type": "string", "description":
+                "The whole task: what to do, where, and what to report. It runs later "
+                "with no memory of this chat."}},
+            "required": ["name", "when", "task"]}}),
+    ("scheduled_jobs", scheduled_jobs, {
+        "description": "List the scheduled jobs: name, id, when, next and last run.",
+        "parameters": {"type": "object", "properties": {}}}),
+    ("cancel_job", cancel_job, {
+        "description": "Delete a scheduled job, by its id or name.",
+        "parameters": {"type": "object", "properties": {"job": {"type": "string"}},
+                       "required": ["job"]}}),
+    ("set_works_on", set_works_on, {
+        "description": "Choose which computer Hermes does computer work on: 'fedora' (the "
+                       "shared Fedora desktop VM, so Jacob keeps the Mac) or 'mac'. Same as "
+                       "the 'Works on' button in the Marina app.",
+        "parameters": {"type": "object", "properties": {
+            "target": {"type": "string", "enum": ["mac", "fedora"]}}, "required": ["target"]}}),
 ]

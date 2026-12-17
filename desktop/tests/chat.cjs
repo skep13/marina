@@ -92,10 +92,16 @@ rpc = async (command, args) => {
   calls.push([command,args]);
   if (command === 'credentials') return {hermes:true, voice:false, guest:true};
   if (command === 'works_on') return memory.get('works-on') || 'mac';
+  if (command === 'job_action') {
+    if (args.action === 'create') { if (!/^(in |every |\d)/.test(args.job.schedule)) throw 'Hermes (400): Invalid schedule'; memory.set('jobs',[{id:'abc123',name:args.job.name,schedule_display:args.job.schedule,state:'scheduled',enabled:true,next_run_at:'2026-12-18T09:00:00Z'}]); return {job:memory.get('jobs')[0]}; }
+    if (args.action === 'pause') { memory.get('jobs')[0].state='paused'; memory.get('jobs')[0].enabled=false; return {job:memory.get('jobs')[0]}; }
+    if (args.action === 'delete') { memory.set('jobs',[]); return {ok:true}; }
+    return {job:memory.get('jobs')?.[0]};
+  }
   if (command === 'set_works_on') { memory.set('works-on', args.target); return args.target; }
   if (command === 'read_hermes') return {
     session:{session:{id:'x', input_tokens:1000*calls.filter(([n])=>n==='stream_chat').length, output_tokens:40*calls.filter(([n])=>n==='stream_chat').length}},
-    capabilities:{}, sessions:{object:'list',data:[session],has_more:false}, jobs:{jobs:[{name:'Backup',running:true}]},
+    capabilities:{}, sessions:{object:'list',data:[session],has_more:false}, jobs:{jobs:memory.get('jobs')||[{name:'Backup',running:true}]}, job_runs:{object:'list',data:[{id:'cron-1',title:'Lab check · Dec 17 09:00',source:'cron',started_at:5}]},
     messages:{object:'list',data:[{role:'user',content:'Check the lab'},
       {role:'assistant',content:'',tool_calls:[{id:'call_1',function:{name:'terminal',arguments:'{"command":"free -g"}'}}]},
       {role:'tool',tool_call_id:'call_1',content:'Mem: 23 18 0'},
@@ -304,7 +310,33 @@ const event = {preventDefault(){}};
   assert.equal(get('works-on-label').textContent,'Works on Mac');
   get('work-mode').onclick();
   await new Promise(setImmediate);
-  assert.equal(get('jobs').children[0].textContent,'Backup · running');
+  assert(get('jobs').children[0].textContent.startsWith('Backuprunning'));
+  // Scheduling from Work mode: a bad time shows Hermes's reason, a good one
+  // lists the job with Run now / Pause / Delete, and Result opens its run.
+  get('job-form').hidden = true;
+  get('new-job').onclick();
+  assert.equal(get('job-form').hidden,false);
+  get('job-name').value='Lab check'; get('job-when').value='tomorrow-ish'; get('job-what').value='Check the lab';
+  await get('job-form').onsubmit({preventDefault(){}});
+  assert(get('job-status').textContent.includes('Invalid schedule'));
+  get('job-when').value='every day 9am';
+  await get('job-form').onsubmit({preventDefault(){}});
+  assert.equal(get('job-form').hidden,true);
+  assert.equal(calls.filter(([n,a])=>n==='job_action'&&a.action==='create').at(-1)[1].job.schedule,'every day 9am');
+  const job = get('jobs').children[0];
+  assert(job.textContent.startsWith('Lab checkscheduled'));
+  const jobButtons = job.children.at(-1).children;
+  assert.deepEqual(jobButtons.map((b)=>b.textContent),['Result','Run now','Pause','Delete']);
+  await jobButtons[2].onclick();
+  assert.equal(calls.at(-3)[1].action,'pause');
+  assert(get('jobs').children[0].textContent.startsWith('Lab checkpaused'));
+  const del = get('jobs').children[0].children.at(-1).children.at(-1);
+  del.onclick();
+  assert.equal(del.textContent,'Delete?');
+  await del.onclick();
+  assert.equal(memory.get('jobs').length,0);
+  await new Promise(setImmediate);
+  assert(get('jobs').children[0].textContent.startsWith('No scheduled jobs'));
   assert(!calls.some(([name])=>name==='fullscreen'));
   assert(!html.includes('eyes-room') && html.includes('workspace panel-hidden'));
   const splitter = get('splitter');
@@ -322,6 +354,9 @@ const event = {preventDefault(){}};
   assert.equal(memory.get('marina.width.activity'),'264');
   tabs[2].onclick();
   assert.equal(get('layout').style['--panel-width'],'370px');
+  // The VM tab opens the shared Fedora desktop by itself (signed in by the backend).
+  await new Promise(setImmediate);
+  assert(calls.some(([n,a])=>n==='workspace'&&a.action==='desk'&&a.surface==='vm'));
   splitter.onkeydown({...event,key:'ArrowRight'});
   assert.equal(get('layout').style['--panel-width'],'354px');
   tabs[0].onclick();
@@ -370,5 +405,5 @@ const event = {preventDefault(){}};
   get('memory-clear').onclick();
   get('memory-form').onsubmit(event);
   assert.equal(context.withContext('Clean'),'Clean');
-  console.log('Passed desktop checks for the cross-model handoffs, memory isolation, chat, uploads, resizable Work mode and VM launch, and the Works on switch.');
+  console.log('Passed desktop checks for the cross-model handoffs, memory isolation, chat, uploads, resizable Work mode and VM launch, the Works on switch, the VM tab opening the Fedora desktop, and scheduled jobs.');
 })().catch((error)=>{console.error(error);process.exitCode=1;});

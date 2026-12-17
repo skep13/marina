@@ -182,7 +182,9 @@ def note_to_self(note):
 SPECS = [
     ("set_timer", set_timer, lambda: _allowed("timers"), {
         "description": "Set a timer that will go off after a number of minutes. "
-                       "Use when they ask to be reminded of something soon.",
+                       "Use when they ask to be reminded of something soon. It only "
+                       "rings: it does no work. To have something done later, use "
+                       "schedule_job.",
         "parameters": {
             "type": "object",
             "properties": {

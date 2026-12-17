@@ -70,8 +70,27 @@
         <section class="panel-page monitor" data-view="activity" aria-label="Work activity">
           <h2>Current activity</h2>
           <ul id="events"></ul>
-          <h2>Scheduled jobs</h2>
-          <ul id="jobs"></ul>
+          <div class="jobs-head">
+            <h2>Scheduled jobs</h2>
+            <button id="new-job" type="button" class="quiet" aria-expanded="false" aria-controls="job-form">+ New job</button>
+          </div>
+          <form id="job-form" class="job-form" hidden>
+            <label>Name<input id="job-name" maxlength="200" required placeholder="Morning lab check" autocomplete="off"></label>
+            <label>When<input id="job-when" maxlength="120" required placeholder="every weekday 8am" list="job-times" autocomplete="off" spellcheck="false"></label>
+            <datalist id="job-times">
+              <option value="in 30m"></option>
+              <option value="every 2h"></option>
+              <option value="every day 9am"></option>
+              <option value="every weekday 8am"></option>
+              <option value="every monday 9am"></option>
+              <option value="0 18 * * *"></option>
+            </datalist>
+            <label>What to do<textarea id="job-what" rows="3" maxlength="5000" required placeholder="Check the lab and tell me if anything is down."></textarea></label>
+            <p class="job-hint">“in 30m” runs once, “every …” repeats, a date like 2026-12-24 09:00 runs then. Screen work happens on the computer “Works on” is set to. You can also just ask Marina to schedule something.</p>
+            <div class="actions"><button type="button" id="job-cancel" class="quiet">Cancel</button><button id="job-save">Schedule</button></div>
+            <p id="job-status" role="status"></p>
+          </form>
+          <ul id="jobs" class="jobs"></ul>
         </section>
         <section class="surface" data-view="browser" aria-label="Browser" hidden>
           <form class="workspace-form" data-surface="browser">
@@ -95,7 +114,7 @@
             <button type="button" data-action="close" title="Close session view" aria-label="Close session view">×</button>
           </form>
           <p class="surface-status" role="status" hidden></p>
-          <div id="vm-viewport" class="viewport"><div><h2>Virtual machine</h2><p>Press Go to watch the shared Fedora desktop (marina-desk), where Marina works when “Works on” says Fedora. It asks for the Screen Sharing password once. Any other noVNC link works too.</p></div></div>
+          <div id="vm-viewport" class="viewport"><div><h2>Virtual machine</h2><p>Opening the shared Fedora desktop (marina-desk), where Marina works when “Works on” says Fedora. You can use it here too. If it doesn’t appear, check the VM is on, then press Go. Any other noVNC link works too.</p></div></div>
         </section>
       </aside>
     </div>

@@ -1370,20 +1370,132 @@ async function showSettings() {
   }
 }
 
-async function refreshJobs() {
+// Scheduled jobs live in Hermes (its cron). Work mode lists them with their
+// next and last run, and can add, run, pause, resume and delete them; each
+// run is a "cron" session in Hermes, opened here as "Result".
+const jobTime = (value) => {
+  if (!value) return '';
+  const when = new Date(value);
+  if (Number.isNaN(when.getTime())) return '';
+  const today = new Date().toDateString() === when.toDateString();
+  return when.toLocaleString(undefined, today ? {hour:'numeric', minute:'2-digit'} : {weekday:'short', day:'numeric', month:'short', hour:'numeric', minute:'2-digit'});
+};
+function jobState(job) {
+  if (job.running || job.state === 'running') return 'running';
+  if (job.enabled === false || job.state === 'paused') return job.state === 'completed' ? 'done' : 'paused';
+  if (job.state === 'completed') return 'done';
+  if (job.last_status && job.last_status !== 'ok') return 'failed';
+  return job.state || 'scheduled';
+}
+let jobRuns = [];
+let jobsDrawn = '';
+function jobButton(text, action, extra = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = text;
+  if (extra) button.className = extra;
+  button.onclick = action;
+  return button;
+}
+async function jobDo(action, id, done) {
+  try {
+    await invoke('job_action', { guest, action, id });
+    if (done) status(done);
+  } catch (error) {
+    status(String(error));
+  }
+  jobsDrawn = '';
+  await refreshJobs(true);
+}
+function drawJob(job) {
+  const item = document.createElement('li');
+  item.className = 'job';
+  const state = jobState(job);
+  const title = document.createElement('span');
+  title.className = 'job-title';
+  title.textContent = job.name || job.title || 'Scheduled job';
+  const badge = document.createElement('span');
+  badge.className = 'job-state ' + state;
+  badge.textContent = state;
+  title.append(badge);
+  const when = document.createElement('span');
+  when.className = 'job-when';
+  const parts = [job.schedule_display || job.schedule?.display || ''];
+  if (job.next_run_at && state !== 'paused' && state !== 'done') parts.push('next ' + jobTime(job.next_run_at));
+  if (job.last_run_at) parts.push('last ' + jobTime(job.last_run_at) + (job.last_status ? ' (' + job.last_status + ')' : ''));
+  when.textContent = parts.filter(Boolean).join(' · ');
+  item.append(title, when);
+  if (job.last_error) {
+    const error = document.createElement('span');
+    error.className = 'job-error';
+    error.textContent = String(job.last_error).slice(0, 200);
+    item.append(error);
+  }
+  if (!job.id) return item;
+  const buttons = document.createElement('div');
+  buttons.className = 'job-buttons';
+  const prefix = (job.name || '') + ' · ';
+  const run = jobRuns.filter((chat) => String(chat.title || '').startsWith(prefix)).sort((a, b) => (b.started_at || 0) - (a.started_at || 0))[0];
+  if (run) buttons.append(jobButton('Result', () => openChat(run)));
+  if (state !== 'running') buttons.append(jobButton('Run now', () => jobDo('run', job.id, 'Started ' + job.name + '.')));
+  if (state === 'paused') buttons.append(jobButton('Resume', () => jobDo('resume', job.id)));
+  else if (state !== 'done') buttons.append(jobButton('Pause', () => jobDo('pause', job.id)));
+  const remove = jobButton('Delete', () => {
+    if (remove.dataset.armed) { void jobDo('delete', job.id, 'Deleted ' + job.name + '.'); return; }
+    remove.dataset.armed = '1';
+    remove.textContent = 'Delete?';
+    setTimeout(() => { delete remove.dataset.armed; remove.textContent = 'Delete'; }, 4000);
+  }, 'danger');
+  buttons.append(remove);
+  item.append(buttons);
+  return item;
+}
+async function refreshJobs(force = false) {
   if (panel !== 'activity' || $('inspector').hidden) return;
   const target = guest;
   try {
     const jobs = list(await read('jobs'), 'jobs');
+    try { jobRuns = list(await read('job_runs'), 'sessions'); } catch { jobRuns = []; }
     if (target !== guest) return;
-    addList('jobs', jobs.map((job) => {
-      const state = job.running ? 'running' : job.enabled === false ? 'paused' : job.state || job.last_status || 'scheduled';
-      return (job.name || job.title || 'Scheduled job') + ' · ' + state;
-    }), 'No scheduled jobs.');
+    // Redraw only when something changed, so a half-pressed Delete survives the poll.
+    const drawn = JSON.stringify([jobs, jobRuns.map((chat) => chat.id)]);
+    if (!force && drawn === jobsDrawn) return;
+    jobsDrawn = drawn;
+    const order = {running: 0, scheduled: 1, failed: 2, paused: 3, done: 4};
+    jobs.sort((a, b) => (order[jobState(a)] ?? 1) - (order[jobState(b)] ?? 1) || String(a.next_run_at || '').localeCompare(String(b.next_run_at || '')));
+    if (!jobs.length) { addList('jobs', [], 'No scheduled jobs. Add one, or ask Marina to schedule something.'); return; }
+    $('jobs').replaceChildren(...jobs.map(drawJob));
   } catch {
-    if (target === guest) addList('jobs', [], 'Hermes jobs unavailable.');
+    if (target === guest) { jobsDrawn = ''; addList('jobs', [], 'Hermes jobs unavailable.'); }
   }
 }
+function showJobForm(open) {
+  $('job-form').hidden = !open;
+  $('new-job').setAttribute('aria-expanded', String(open));
+  $('job-status').textContent = '';
+  if (open) $('job-name').focus();
+}
+$('new-job').onclick = () => showJobForm($('job-form').hidden);
+$('job-cancel').onclick = () => showJobForm(false);
+$('job-form').onsubmit = async (event) => {
+  event?.preventDefault?.();
+  const job = { name: $('job-name').value.trim(), schedule: $('job-when').value.trim(), prompt: $('job-what').value.trim() };
+  if (!job.name || !job.schedule || !job.prompt) { $('job-status').textContent = 'Fill in the name, when, and what to do.'; return; }
+  $('job-save').disabled = true;
+  try {
+    const made = await invoke('job_action', { guest, action: 'create', job });
+    $('job-name').value = $('job-when').value = $('job-what').value = '';
+    showJobForm(false);
+    const next = jobTime(made?.job?.next_run_at);
+    status('Scheduled ' + job.name + (next ? ', next ' + next : '') + '.');
+    jobsDrawn = '';
+    await refreshJobs(true);
+  } catch (error) {
+    $('job-status').textContent = String(error);
+  } finally {
+    $('job-save').disabled = false;
+  }
+};
 
 // Keep the user's chosen panel width per tab, clamping only the rendered
 // size when a smaller window or the history sidebar leaves less space.
@@ -1462,7 +1574,20 @@ function showPanel(next) {
   for (const button of document.querySelectorAll('[data-panel]')) button.setAttribute('aria-pressed', String(button.dataset.panel === panel));
   fitPanel();
   syncView();
+  openDesk();
   void refreshJobs();
+}
+
+// The VM tab opens Marina's shared Fedora desktop by itself, signed in.
+function openDesk() {
+  if (panel !== 'vm') return;
+  let vm;
+  try { vm = viewers.get('vm'); } catch { return; } // before the viewers exist
+  if (!vm || vm.live) return;
+  const address = vm.input.value.trim();
+  if (address && address.split('#')[0] !== DESK_VIEW) return;
+  vm.input.value = DESK_VIEW;
+  syncView('desk', null, 'vm');
 }
 
 function hidePanel() {
@@ -1752,10 +1877,10 @@ function syncView(action = 'show', address = null, target = panel) {
     }
     const view = viewers.get(surface);
     if (!view || target !== surface) return;
-    if (!view.live && action !== 'navigate') return;
+    if (!view.live && action !== 'navigate' && action !== 'desk') return;
     const {x, y, width, height} = view.viewport.getBoundingClientRect();
     if (width < 50 || height < 50) return;
-    await invoke('workspace', {surface, action, address, frame: {x,y,width,height}});
+    await invoke('workspace', {surface, action, address, frame: {x,y,width,height,page:window.innerHeight}});
     view.live = action !== 'close';
     view.viewport.classList.toggle('live', view.live);
     for (const button of view.controls) button.disabled = !view.live;
@@ -1802,7 +1927,8 @@ for (const form of document.querySelectorAll('[data-surface]')) {
       const address = webAddress(input.value, surface);
       input.value = address;
       input.blur();
-      await syncView('navigate', address, surface);
+      // The shared Fedora desktop signs in with the saved Screen Sharing password.
+      await syncView(surface === 'vm' && address.split('#')[0] === DESK_VIEW ? 'desk' : 'navigate', address, surface);
     } catch (error) {
       notice.textContent = String(error);
       notice.hidden = false;

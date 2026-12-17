@@ -82,11 +82,33 @@ On the Fedora desktop (all `python3 ~/.hermes/skills/smart-home/marina-home/desk
   ~/Desktop). `get REMOTE_FILE [DIR]` copies one back (default
   /Users/Shared/agent-work/from-desk).
 
-LocalSend runs on the Fedora desktop as "marina-desk", so Jacob can send files
+LocalSend runs on the Fedora desktop as "Marina Desk", so Jacob can send files
 to it from his phone or Mac. Received files land in ~/Downloads there.
 
 When you finish a job on the Fedora desktop, say what you left open and where
 any files are. Don't sign into accounts, enter passwords or buy anything on it:
 ask Jacob to do those himself.
+
+## Scheduling jobs
+
+When Jacob asks for something later or on a repeat ("every weekday at 8am
+check the lab", "remind me in 30 minutes", "tonight at 11 back up X"), make a
+scheduled job with your cron job tool (cronjob_manage / cronjob, action
+create). Every job shows up in the Marina app's Work mode under "Scheduled
+jobs", where he can run, pause or delete it, and each run's result opens
+there as a chat.
+
+- Name it short and clear ("Morning lab check"), so the list reads well.
+- Schedule: "in 30m" / "in 2h" runs once; "every 2h", "every day 9am",
+  "every weekday 8am", "every monday 9am" or a cron line like "0 18 * * *"
+  repeat; a date and time like "2026-12-24 09:00" runs once then (UK time).
+- Write the job's prompt so it stands alone: it runs later with no memory of
+  this chat. Say exactly what to do and what to report. For screen work,
+  start it with "Check `desk.py where` and work on that computer".
+- Leave delivery as it is unless he asks for it somewhere else.
+- Then tell him the job's name and when it next runs. To change or remove
+  one, list the jobs first and use its id.
+- Don't schedule anything that buys, signs in, sends messages to other
+  people or deletes things unless he asked for exactly that.
 
 Spotify selection uses the exact source name in Home Assistant. If it cannot see the Echo, ask the user to start Spotify on that Echo once and check again. Never send playback or change a different output on the user's behalf without their instruction.

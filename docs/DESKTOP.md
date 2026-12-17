@@ -247,15 +247,43 @@ when you ask by phone, Telegram or voice ("work on Fedora", "use the Mac").
 Every route to her (app, phone, Telegram, the lab2 mic) reaches the same
 Marina, so a job asked for anywhere runs on whichever computer the button says.
 
-- Watch or take over in **Work mode → VM**: the address is filled in
-  (`http://marina-desk.local:6080/vnc.html`), press Go and enter the Screen
-  Sharing password once. Or use the Mac's Screen Sharing: `vnc://marina-desk.local`.
-  The password is in `~/.marina-desk/screen-sharing-password` on the Mac.
+- Watch or take over in **Work mode → VM**: opening the tab connects to the
+  desktop by itself. The app reads the Screen Sharing password from
+  `~/.marina-desk/screen-sharing-password` on the Mac and passes it in the URL
+  fragment (never sent over the network, never shown in the address bar). Or
+  use the Mac's Screen Sharing: `vnc://marina-desk.local`.
 - `desk.py` (scripts/hermes) gives her look / click / type / key / open / run /
   put / get / note on that screen over SSH with Hermes's lab key. Screenshots go
   to /Users/Shared/agent-work/desk-shots.
 - LocalSend runs on it as **Marina Desk** (files land in ~/Downloads there).
 - `configure.py` installs desk.py with the rest of the skill.
+
+### Scheduled jobs
+
+Jobs are Hermes's own cron jobs. **Work mode → Activity → Scheduled jobs**
+lists them with when they run next and how the last run went, and has
+**+ New job** (name, when, what to do), **Run now**, **Pause/Resume**,
+**Delete** (press twice) and **Result**, which opens the latest run as a chat.
+
+- Times: `in 30m` / `in 2h` run once; `every 2h`, `every day 9am`,
+  `every weekday 8am`, `every monday 9am` or a cron line repeat; a date like
+  `2026-12-24 09:00` runs once then. Hermes explains anything it can't read.
+- Asking works everywhere: in a Hermes chat she uses her cron tool (the
+  marina-home skill says how); through her bridge (Telegram, the phone, the
+  lab2 mic, the app's Gemma chat) she has `schedule_job`, `scheduled_jobs`,
+  `cancel_job` and `set_works_on`, which call the same Hermes API. A timer
+  only rings; work goes to a job.
+- Jobs run on Hermes's default model (Qwen4 on lab3), so a screen job takes a
+  few minutes. Each job's prompt tells it to check `desk.py where` first, so
+  it works on whichever computer "Works on" says when it runs.
+
+### Reaching lab3 from the Mac
+
+The Mac (Wi-Fi) can't reach lab3's addresses directly. A login item,
+`com.skep13.marina.lab3-tunnel`, keeps an SSH tunnel to lab3 over Tailscale:
+`127.0.0.1:18080` is lab3's model server, `18765` her bridge and `18766`
+Miku's. The app, Marina's character config and Hermes's providers all use
+those. Tailscale has to be on.
 
 ### Attachments and folders
 
