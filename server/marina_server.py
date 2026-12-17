@@ -1840,7 +1840,7 @@ def _idle_wait(timeout, phone):
             yield from events
             # Heard on a desktop, but they may not be at it: the phone gets it too.
             if not phone and not push.phone_here():
-                push.send(said["text"], tags=["alarm_clock"])
+                push.send(said["text"], tags=["alarm_clock"], speak=False)
             return
 
         noticed = notice.poll()
@@ -1930,7 +1930,9 @@ def _say_unprompted(extra_system, tags=None, guard=False):
     if not text:
         return
     save_turn(None, text)
-    push.send(text, tags=tags)
+    # Reminders and timers are said in their room when they're there; her
+    # chatty openers only ever go to the phone.
+    push.send(text, tags=tags, speak=not guard, verbatim=True)
 
 
 def _say_on_speaker(instruction):
@@ -1964,6 +1966,64 @@ def _say_on_speaker(instruction):
     save_turn(None, text)
     print(f"[speaker] announced: {spoken[:120]}", flush=True)
     return True
+
+
+_missed = []                 # (time, title, text) pushed while they were out
+_missed_lock = threading.Lock()
+
+
+def _route_push(text, title, verbatim=False):
+    """push.router: in their room (lab2's presence sensor in Home Assistant),
+    she says it on the speaker there instead of buzzing the phone. Out of it,
+    it goes to the phone and is kept to tell them when they're back."""
+    from process.tools import home
+    if idle.in_quiet_hours() or not home.speaker_enabled():
+        return False
+    here = home.in_room()
+    if here is None:
+        return False
+    if not here:
+        with _missed_lock:
+            _missed.append((time.time(), title, text))
+            del _missed[:-10]
+        return False
+    if verbatim:
+        spoken = split_reply(text)["speech"].strip()
+        if not spoken:
+            return False
+        home.speaker_say(spoken)
+        print(f"[speaker] in their room, said: {spoken[:120]}", flush=True)
+        return True
+    return _say_on_speaker(f"This just came in for them ({title}): {text[:1500]}")
+
+
+def _room_loop():
+    """When they come back into their room, she tells them what they missed."""
+    from process.tools import home
+    was = home.in_room()
+    while True:
+        time.sleep(30.0)
+        try:
+            here = home.in_room()
+            back = was is False and here is True
+            if here is not None:
+                was = here
+            if not back:
+                continue
+            with _missed_lock:
+                cutoff = time.time() - 12 * 3600
+                items = [m for m in _missed if m[0] > cutoff]
+                _missed.clear()
+            if not items or idle.in_quiet_hours():
+                continue
+            listed = "\n".join(f"- {t}: {x[:400]}" for _, t, x in items)
+            print(f"[room] they're back; telling them {len(items)} thing(s) they missed", flush=True)
+            _say_on_speaker("They've just come back into their room. While they were out, "
+                            "these were sent to their phone:\n" + listed +
+                            "\nWelcome them back and sum these up briefly.")
+        except Exception as e:
+            print(f"[room] {type(e).__name__}: {e}", flush=True)
+            time.sleep(60)
 
 
 def _push_loop():
@@ -2018,6 +2078,9 @@ if __name__ == "__main__":
     from process import telegram
     telegram.start(transcribe=lambda path: transcribe_file(whisper(), path),
                    synthesize=synthesize)
+
+    push.router = _route_push
+    threading.Thread(target=_room_loop, daemon=True, name="room").start()
 
     if push.enabled():
         threading.Thread(target=_push_loop, daemon=True, name="push").start()

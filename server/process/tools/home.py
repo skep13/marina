@@ -39,6 +39,31 @@ def speaker_say(message):
           {"entity_id": SPEAKER, "message": message, "preannounce": False}, timeout=60)
 
 
+# Whether they're in their room: lab2's room-presence service (satellite/
+# room_presence.py) keeps this sensor up to date from their phone's Bluetooth
+# and the room's lights. Set `presence_entity: ""` to stop using it.
+PRESENCE = str(_cfg.get("presence_entity", "binary_sensor.in_my_room") or "").strip()
+_presence = {"at": 0.0, "here": None}
+
+
+def in_room(max_age=15.0):
+    """True or False from the sensor; None when there's no sensor or Home
+    Assistant can't be asked (then callers do what they did before)."""
+    import time
+    if not enabled() or not PRESENCE:
+        return None
+    now = time.time()
+    if now - _presence["at"] < max_age:
+        return _presence["here"]
+    try:
+        st = (_call("GET", f"/api/states/{PRESENCE}", timeout=5) or {}).get("state")
+        here = True if st == "on" else False if st == "off" else None
+    except Exception:
+        here = None
+    _presence.update(at=now, here=here)
+    return here
+
+
 def _token():
     try:
         return Path(str(_cfg.get("token_file") or "")).expanduser().read_text().strip()

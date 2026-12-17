@@ -96,10 +96,36 @@ def desk_here(now=None):
 
 # ---- sending -----------------------------------------------------------------
 
-def send(text, title="Marina", priority=None, tags=None):
-    """Publish one notification. Returns True if ntfy took it."""
+# Set by the bridge: tries to say a notification out loud in their room
+# instead (see _route_push in marina_server). Returns True if it was said.
+router = None
+
+
+def send(text, title="Marina", priority=None, tags=None, speak=True, verbatim=False):
+    """Publish one notification. Returns True if ntfy took it, or it was said.
+
+    With `speak` and a router set, it is first offered to the router: when
+    they're in their room it is said on the speaker there, and the phone
+    only gets a silent copy (lowest priority: no sound, no buzz) so nothing
+    is lost if the room guessed wrong. `verbatim` when `text` is already
+    her own words, to be said as they are rather than reworded."""
     text = (text or "").strip()
-    if not enabled() or not text:
+    if not text:
+        return False
+    if speak and router is not None:
+        try:
+            said = router(text, title, verbatim)
+        except Exception as e:
+            print(f"[push] couldn't say it in the room: {type(e).__name__}: {e}", flush=True)
+            said = False
+        if said:
+            _publish(text, title, 1, tags)
+            return True
+    return _publish(text, title, priority, tags)
+
+
+def _publish(text, title, priority, tags):
+    if not enabled():
         return False
     req = urllib.request.Request(f"{URL}/{TOPIC}", data=text[:3800].encode("utf-8"),
                                  method="POST")

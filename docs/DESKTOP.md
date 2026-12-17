@@ -366,6 +366,40 @@ that one forward.
 The old Linux workspace (`workspace:` in the bridge config, 192.168.1.131)
 is switched off; that PC is gone.
 
+## Notifications follow you into your room
+
+lab2 sits in your room and runs `room-presence` (`satellite/room_presence.py`,
+unit `satellite/room-presence.service`). Every 20 seconds it asks your iPhone
+for its name over Bluetooth. That is a page, not a pairing, so it needs only
+Bluetooth on the phone. It also reads the room's lights from Home Assistant.
+It keeps `binary_sensor.in_my_room` ("In my room") up to date in Home
+Assistant:
+
+- **In:** the phone was seen in the last 10 minutes, or in the last 30 with
+  the lamp or LED strip on.
+- **Out:** otherwise.
+
+The bridge reads that sensor before pushing:
+
+- **In your room:** job results, reminders and timers are said on the Echo.
+  The phone gets only a silent copy (ntfy priority 1: no sound or buzz).
+- **Out of it:** they arrive as normal pushes and are remembered. When you
+  come back in, she welcomes you back on the Echo and sums up what you missed
+  (from the last 12 hours).
+- **Quiet hours (23:00–09:00), sensor unavailable, or Home Assistant down:**
+  always the phone, as before.
+- Her chatty unprompted openers never go to the speaker, only the phone.
+
+Settings on lab2 are in `/etc/room-presence/env` (`PHONE_BT`, `HA_URL`,
+`LIGHTS`, `HOLD_SECONDS`, `LIGHT_HOLD_SECONDS`); the Home Assistant token is
+the bridge's, in `/etc/room-presence/ha-token`. The phone's Bluetooth address
+is under Settings → General → About → Bluetooth. Watch it with
+`journalctl -u room-presence -f`. To stop using it, set
+`presence_entity: ""` under the bridge's `home_assistant:` block.
+
+The Bluetooth range goes a little through walls, so just outside your door
+may still count as in.
+
 ## Checking the homelab
 
 The Hermes `marina-home` skill includes a read-only live check for lab1, lab2,

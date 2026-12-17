@@ -1,0 +1,13 @@
+[Unit]
+Description=Room presence for Marina (iPhone over Bluetooth + room lights -> Home Assistant)
+After=bluetooth.service network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/room-presence/env
+ExecStart=/usr/bin/python3 /opt/room-presence/room_presence.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -28,6 +28,7 @@ Set up 2026-12-12. Keys are files; never print them, only use them.
 | "TV" | media_player.lg_webos_tv_uk6300plb | LG UK6300. Apple TV box is on **HDMI 3** (the "Apple TV" source is LG's own app) |
 | — | media_player.dining_room_dining_room | Sonos |
 | — | assist_satellite.lab2 | announce here to speak through the Echo |
+| — | binary_sensor.in_my_room | "In my room": lab2's room-presence service (iPhone Bluetooth + room lights); the bridge speaks notifications on the Echo while it's on |
 
 Not in HA: Apple TV 3 (192.168.1.76, software 8.4.4; DMAP pairing never finished, not needed), Samsung TV (UE55MU6400, found but not added).
 
