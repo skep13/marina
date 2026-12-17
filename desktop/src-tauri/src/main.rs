@@ -68,7 +68,7 @@ impl ModelChoice {
         match self {
             Self::Gemma => ("custom:marina", "marina"),
             Self::Claude => ("claude-subscription-directsdk-experimental", "sonnet"),
-            Self::ChatGpt => ("openai-codex", "gpt-5.4"),
+            Self::ChatGpt => ("openai-codex", "gpt-6-luna"),
             Self::Qwen4 => ("custom:lab3", "narwhal-qwen4"),
             Self::Qwen4Abliterated => ("custom:lab3", "narwhal"),
         }
@@ -242,6 +242,34 @@ async fn checked(request: RequestBuilder, service: &str) -> Result<Response, Str
         "The server rejected the request."
     };
     Err(format!("{service} ({status}). {message}"))
+}
+
+/// Where Marina does computer work: "mac" or "fedora" (the shared desktop VM).
+/// Hermes reads the same file through its desk tool, and can set it when asked.
+const WORKS_ON: &str = "/Users/Shared/agent-work/.marina/works-on";
+
+#[tauri::command]
+fn works_on() -> String {
+    match std::fs::read_to_string(WORKS_ON) {
+        Ok(text) if text.trim().eq_ignore_ascii_case("fedora") => "fedora".into(),
+        _ => "mac".into(),
+    }
+}
+
+#[tauri::command]
+fn set_works_on(target: String) -> Result<String, String> {
+    if target != "mac" && target != "fedora" {
+        return Err("Choose the Mac or Fedora.".into());
+    }
+    let path = std::path::Path::new(WORKS_ON);
+    let folder = path.parent().ok_or("Bad works-on path")?;
+    std::fs::create_dir_all(folder)
+        .map_err(|e| format!("Couldn't reach Marina's work folder: {e}"))?;
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, format!("{target}\n"))
+        .and_then(|_| std::fs::rename(&temporary, path))
+        .map_err(|e| format!("Couldn't save where Marina works: {e}"))?;
+    Ok(target)
 }
 
 #[tauri::command]
@@ -778,6 +806,8 @@ fn main() {
         sign_in,
         credentials,
         set_credential,
+        works_on,
+        set_works_on,
         read_hermes,
         stream_chat,
         stream_her,

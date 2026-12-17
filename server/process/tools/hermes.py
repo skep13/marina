@@ -36,7 +36,7 @@ _KEY = "hermes_runs"
 # Which model Hermes uses for a task. Unset: Hermes' own default (Qwen4).
 MODELS = {
     "claude": ("claude-subscription-directsdk-experimental", "sonnet"),
-    "chatgpt": ("openai-codex", "gpt-5.4"),
+    "chatgpt": ("openai-codex", "gpt-6-luna"),
     "qwen4": ("custom:lab3", "narwhal-qwen4"),
 }
 

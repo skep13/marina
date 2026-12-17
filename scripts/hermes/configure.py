@@ -105,6 +105,7 @@ def setup(home, generate_api_key=False):
     write(skill / "SKILL.md", (HERE / "SKILL.md").read_text())
     write(skill / "home_assistant.py", helper.read_text())
     write(skill / "lab_status.py", (HERE / "lab_status.py").read_text())
+    write(skill / "desk.py", (HERE / "desk.py").read_text())
 
     soul = home / "SOUL.md"
     old_soul = soul.read_text() if soul.exists() else ""

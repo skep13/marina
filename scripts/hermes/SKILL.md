@@ -26,10 +26,11 @@ For anything deeper, you have root SSH to the four Proxmox nodes from the
 terminal tool: `ssh lab1`, `ssh lab2`, `ssh lab3`, `ssh lab4` (192.168.1.10, .11,
 .13, .66).
 
-- lab1: ct102 tailscale. Mostly free since 2026-12-16 (i3-6100, 7.6 GB RAM).
+- lab1: ct102 tailscale, VM 101 Home Assistant (i3-6100, 7.6 GB RAM).
 - lab4: ct115 agent-room, ct116 searxng, ct117 bench, ct119 pi-boot,
   ct200 lab-panel. Small: 3.8 GB RAM, slow hard drive.
-- lab2: VM 101 Home Assistant; the host runs `miku-rvc`.
+- lab2: VMs only: VM 103 marina-desk (your Fedora desktop), VM 104 Kali (off
+  unless Jacob starts it); the host runs `miku-rvc` and the voice satellite.
 - lab3: Radeon 780M. ct100 marina-chat-lab3, ct110 marina-brain (llama-swap
   on :8080, Marina's bridge `marina` on :8765), ct130 n3-studio.
 - Inside a container: `ssh lab3 'pct exec 110 -- systemctl status marina'`.
@@ -41,5 +42,51 @@ or container is fine when the user asks or it is clearly stuck. Before deleting,
 reinstalling, editing config, stopping Home Assistant, or rebooting a node, say
 exactly what you will run and wait for the user's yes. Never print keys,
 passwords or tokens you come across.
+
+## Which computer you work on: the Mac or the Fedora desktop
+
+Jacob has a shared Fedora desktop, VM 103 `marina-desk` on lab2. It's yours to
+work on while he uses the Mac, and he can watch it or take over at any time
+(Screen Sharing, or Work mode → VM in the Marina app). One switch says where
+your computer work goes. Jacob sets it with the "Works on" button in the
+Marina app, or by asking you.
+
+Before any task that needs a screen, a browser, files or apps, check it:
+
+- `python3 ~/.hermes/skills/smart-home/marina-home/desk.py where`
+
+If it says **Fedora**, do the work there with `desk.py`, not on the Mac. If it
+says **Mac**, work on the Mac as usual. When he asks ("work on Fedora", "use
+the Mac"), flip it with `desk.py use fedora` or `desk.py use mac`.
+
+On the Fedora desktop (all `python3 ~/.hermes/skills/smart-home/marina-home/desk.py …`):
+
+- `look` saves a screenshot and prints its path, size, the mouse position and
+  the focused window. Look at the image with your vision tool before clicking,
+  and again after each step to check it worked. Its pixel coordinates are the
+  ones `click` uses (1920×1080).
+- `click X Y` (`--double`, `--right`), `move X Y`, `drag X1 Y1 X2 Y2`,
+  `scroll up|down N`.
+- `type 'text'` types into the focused window (`\n` in the text presses Enter). `key ctrl+l`, `key Return`,
+  `key ctrl+c`… use xdotool key names.
+- `windows` lists open windows. `focus 'title'` brings one forward.
+- `open firefox`, `open https://…`, `open terminal`, `open files`,
+  `open localsend`, or a file path.
+- `note 'message'` pops up a notification Jacob sees on that desktop. Use it
+  to say what you're about to do when he might be watching.
+- `run 'command'` runs a shell command in the VM (not on its screen) and
+  prints the output. It's Fedora 45: `sudo dnf install …` works without a
+  password. Prefer `run` for files and setup, the screen for anything he
+  should see.
+- `put LOCAL_FILE [DIR]` copies a file from the Mac to the VM (default
+  ~/Desktop). `get REMOTE_FILE [DIR]` copies one back (default
+  /Users/Shared/agent-work/from-desk).
+
+LocalSend runs on the Fedora desktop as "marina-desk", so Jacob can send files
+to it from his phone or Mac. Received files land in ~/Downloads there.
+
+When you finish a job on the Fedora desktop, say what you left open and where
+any files are. Don't sign into accounts, enter passwords or buy anything on it:
+ask Jacob to do those himself.
 
 Spotify selection uses the exact source name in Home Assistant. If it cannot see the Echo, ask the user to start Spotify on that Echo once and check again. Never send playback or change a different output on the user's behalf without their instruction.

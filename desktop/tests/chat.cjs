@@ -91,6 +91,8 @@ const context = {
 rpc = async (command, args) => {
   calls.push([command,args]);
   if (command === 'credentials') return {hermes:true, voice:false, guest:true};
+  if (command === 'works_on') return memory.get('works-on') || 'mac';
+  if (command === 'set_works_on') { memory.set('works-on', args.target); return args.target; }
   if (command === 'read_hermes') return {
     session:{session:{id:'x', input_tokens:1000*calls.filter(([n])=>n==='stream_chat').length, output_tokens:40*calls.filter(([n])=>n==='stream_chat').length}},
     capabilities:{}, sessions:{object:'list',data:[session],has_more:false}, jobs:{jobs:[{name:'Backup',running:true}]},
@@ -288,6 +290,18 @@ const event = {preventDefault(){}};
     assert.equal(calls.at(-1)[0], 'sign_in');
     assert.equal(calls.at(-1)[1].provider, provider);
   }
+  // The Works on button flips where she does computer work, and the VM view
+  // is ready to show the shared Fedora desktop.
+  assert.equal(get('works-on-label').textContent,'Works on Mac');
+  await get('works-on').onclick();
+  assert.equal(calls.at(-1)[0],'set_works_on');
+  assert.equal(calls.at(-1)[1].target,'fedora');
+  assert.equal(get('works-on-label').textContent,'Works on Fedora');
+  assert.equal(get('works-on').attributes['aria-pressed'],'true');
+  assert(forms[1].elements.address.value.startsWith('http://marina-desk.local:6080/vnc.html'));
+  await get('works-on').onclick();
+  assert.equal(memory.get('works-on'),'mac');
+  assert.equal(get('works-on-label').textContent,'Works on Mac');
   get('work-mode').onclick();
   await new Promise(setImmediate);
   assert.equal(get('jobs').children[0].textContent,'Backup · running');
@@ -356,5 +370,5 @@ const event = {preventDefault(){}};
   get('memory-clear').onclick();
   get('memory-form').onsubmit(event);
   assert.equal(context.withContext('Clean'),'Clean');
-  console.log('Passed desktop checks for the cross-model handoffs, memory isolation, chat, uploads, resizable Work mode and VM launch.');
+  console.log('Passed desktop checks for the cross-model handoffs, memory isolation, chat, uploads, resizable Work mode and VM launch, and the Works on switch.');
 })().catch((error)=>{console.error(error);process.exitCode=1;});

@@ -368,7 +368,7 @@ window.addEventListener('pagehide', () => microphoneStream?.getTracks().forEach(
 // raw repository files, environment variables or provider login data.
 const projectGuide = [
   'Marina project handoff (13 Dec 2026). Check current source, service status and newer user notes before relying on this snapshot.',
-  'Claude work (6212479, 3171542, 9452b3a): satellite/marina_wake.py runs on lab2. Wake aliases, listening during commands, timeouts and spoken fallback are in source. Test both a one-breath request and a pause after Marina. Home Assistant is VM 101 on lab2. The lab3 Marina bridge serves the home and TV tools. Home Assistant uses its Ollama-compatible routes.',
+  'Claude work (6212479, 3171542, 9452b3a): satellite/marina_wake.py runs on lab2. Wake aliases, listening during commands, timeouts and spoken fallback are in source. Test both a one-breath request and a pause after Marina. Home Assistant is VM 101 on lab1 (moved from lab2 on 2026-12-17). The lab3 Marina bridge serves the home and TV tools. Home Assistant uses its Ollama-compatible routes.',
   'Room media: satellite/atv_cast.py and atv_ui.html run on lab1 ct118. The LG browser shows the /tv video picker, then AirPlay sends playback to Apple TV on HDMI 3. Spotify Premium uses Home Assistant and the Alexa-linked Echo Dot via Spotify Connect. Voice audio uses a separate path. Verify deployment and account links before assuming playback works.',
   'ChatGPT work: ~/marina is the project checkout. Desktop uses Tauri and Hermes under the Mac agent account, not the legacy Annex installer. Chat streams through the local gateway on port 8642. scripts/hermes/configure.py configures providers, persona and the home skill. Keep keys in Keychain or the service environment. Gemma uses the Marina bridge, both Qwen routes use lab3, Claude and ChatGPT use separate subscription sign-ins in Settings.',
   'Work mode embeds separate WebKit views. Watching automation requires the same live browser session or guest display. desktop/connect-vm.sh forwards the guest gateway and noVNC. The guest needs its own Hermes tools. Mac and guest chat histories are separate.',
@@ -1678,6 +1678,37 @@ $('prompt').onkeydown = (event) => {
 };
 $('listen').onclick = () => void toggleMicrophone();
 $('avatar-mode').onclick = () => setAvatarMode(!avatarMode);
+// Where Marina does computer work: this Mac or the shared Fedora desktop.
+// One file both the app and Hermes read (/Users/Shared/agent-work/.marina/works-on);
+// she can flip it too when asked by phone or voice, so keep checking it.
+const DESK_VIEW = 'http://marina-desk.local:6080/vnc.html?autoconnect=1&resize=scale&reconnect=1';
+let worksOn = 'mac';
+function showWorksOn(target) {
+  worksOn = target === 'fedora' ? 'fedora' : 'mac';
+  const button = $('works-on');
+  const name = worksOn === 'fedora' ? 'Fedora' : 'Mac';
+  $('works-on-label').textContent = `Works on ${name}`;
+  button.setAttribute('aria-pressed', String(worksOn === 'fedora'));
+  button.setAttribute('aria-label', `Marina works on ${worksOn === 'fedora' ? 'the Fedora desktop' : 'this Mac'}. Click to switch.`);
+}
+async function refreshWorksOn() {
+  try { showWorksOn(await invoke('works_on')); } catch { /* keep the last known state */ }
+}
+$('works-on').onclick = async () => {
+  const next = worksOn === 'fedora' ? 'mac' : 'fedora';
+  try {
+    showWorksOn(await invoke('set_works_on', { target: next }));
+    if (next === 'fedora') {
+      const vm = viewers.get('vm');
+      if (vm && !vm.input.value) vm.input.value = DESK_VIEW;
+    }
+  } catch (error) {
+    status(String(error));
+  }
+};
+void refreshWorksOn();
+setInterval(refreshWorksOn, 5000);
+window.addEventListener('focus', () => void refreshWorksOn());
 $('work-mode').onclick = () => {
   if (avatarMode) setAvatarMode(false, { restore: false });
   if ($('inspector').hidden) showPanel(panel);
@@ -1759,6 +1790,7 @@ for (const form of document.querySelectorAll('[data-surface]')) {
   const oldKey = 'marina.workspace.' + surface;
   input.value = localStorage.getItem(oldKey) || '';
   localStorage.removeItem(oldKey); // Never persist console tokens or browsing history.
+  if (surface === 'vm' && !input.value) input.value = DESK_VIEW;
   for (const button of controls) {
     button.disabled = true;
     button.onclick = () => syncView(button.dataset.action, null, surface);

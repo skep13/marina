@@ -166,7 +166,7 @@ with this status, this status wins.
 | Mac (this one) | Tailscale | project machine; runs Hermes (user `agent`) and Marina.app |
 | lab1 | 192.168.1.10 | Proxmox; ct102 tailscale only since 2026-12-16 (new i3-6100 box). ct118 media is gone (see above) and the 750 GB disk is now lab4's |
 | lab4 | 192.168.1.66 | Proxmox (old lab1 box, i5-6500, 3.8 GB); ct115 hub, ct116 searxng, ct117 bench, ct119 pi-boot, ct200 lab-panel |
-| lab2 ThinkPad | 192.168.1.11 | Proxmox; **Home Assistant VM 101** at 192.168.1.234; voice satellite; screen off, lid ignored, powers on with AC |
+| lab2 ThinkPad | 192.168.1.11 | Proxmox, VMs only: VM 103 marina-desk (Fedora, Marina's shared desktop), VM 104 Kali; voice satellite; screen off, lid ignored, powers on with AC. Home Assistant VM 101 moved to lab1 on 2026-12-17 |
 | lab3 | 192.168.1.15 | models: llama server on :8080 (Qwen4, Heretic) and **Marina's bridge ct110** on :8765 |
 
 All four are in the Proxmox cluster "Homelab", joined over Tailscale. The Mac reaches lab3 directly,
@@ -199,7 +199,7 @@ or through an SSH tunnel at 127.0.0.1:18080/18765.
 - Keys: `/var/lib/marina/*-token`.
 - lab3 runs an older branch. To deploy, copy **only the changed files**, then run `systemctl restart marina`. Backups are named `*.bak-before-*`.
 
-### Home Assistant (lab2 VM 101, http://192.168.1.234)
+### Home Assistant (lab1 VM 101, http://192.168.1.234)
 - Integrations:
   - **Ollama → Marina:** `conversation.marina`, which can control the house through the Assist API.
   - **LG webOS TV:** `media_player.lg_webos_tv_uk6300plb`, aliases TV and telly.

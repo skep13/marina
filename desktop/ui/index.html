@@ -24,6 +24,7 @@
       <span id="guest-indicator" hidden>VM agent</span>
       <button id="retry" class="quiet" hidden>Reconnect</button>
       <select id="chat-folder" aria-label="Move chat to folder" title="Move chat to folder" hidden></select>
+      <button id="works-on" class="quiet" type="button" aria-pressed="false" title="Where Marina does computer work: this Mac or the shared Fedora desktop. Click to switch." aria-label="Marina works on this Mac"><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg><span id="works-on-label">Works on Mac</span></button>
       <button id="avatar-mode" class="quiet" aria-pressed="false" title="Show Marina’s avatar" aria-label="Avatar mode"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.3 3.4-7 8-7s8 2.7 8 7"/></svg><span>Avatar</span></button>
       <button id="work-mode" aria-controls="inspector" class="quiet" aria-pressed="false" title="Work mode" aria-label="Work mode"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h5l3-8 4 16 2-8h4"/></svg><span>Work mode</span></button>
     </header>
@@ -94,7 +95,7 @@
             <button type="button" data-action="close" title="Close session view" aria-label="Close session view">×</button>
           </form>
           <p class="surface-status" role="status" hidden></p>
-          <div id="vm-viewport" class="viewport"><div><h2>Virtual machine</h2><p>Enter a web console address such as a noVNC link. To send tasks to the guest desktop, connect its Hermes gateway in Settings.</p></div></div>
+          <div id="vm-viewport" class="viewport"><div><h2>Virtual machine</h2><p>Press Go to watch the shared Fedora desktop (marina-desk), where Marina works when “Works on” says Fedora. It asks for the Screen Sharing password once. Any other noVNC link works too.</p></div></div>
         </section>
       </aside>
     </div>

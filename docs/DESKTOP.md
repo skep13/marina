@@ -236,6 +236,27 @@ The installer provisions the Mac keys only. After an ad-hoc signed update,
 re-enter the guest key in Settings if needed. The guest key is separate
 from the Mac key and is never sent to a viewer URL.
 
+### Shared Fedora desktop and the Works on button
+
+Marina has her own computer to work on while you use the Mac: VM 103
+`marina-desk` on lab2 (Fedora 45, Xfce, 1920×1080, http://marina-desk.local).
+The **Works on Mac / Fedora** button in the top bar decides where she does
+computer work. It writes `/Users/Shared/agent-work/.marina/works-on`, which
+Hermes reads through `desk.py` in her home skill, and she can flip it herself
+when you ask by phone, Telegram or voice ("work on Fedora", "use the Mac").
+Every route to her (app, phone, Telegram, the lab2 mic) reaches the same
+Marina, so a job asked for anywhere runs on whichever computer the button says.
+
+- Watch or take over in **Work mode → VM**: the address is filled in
+  (`http://marina-desk.local:6080/vnc.html`), press Go and enter the Screen
+  Sharing password once. Or use the Mac's Screen Sharing: `vnc://marina-desk.local`.
+  The password is in `~/.marina-desk/screen-sharing-password` on the Mac.
+- `desk.py` (scripts/hermes) gives her look / click / type / key / open / run /
+  put / get / note on that screen over SSH with Hermes's lab key. Screenshots go
+  to /Users/Shared/agent-work/desk-shots.
+- LocalSend runs on it as **Marina Desk** (files land in ~/Downloads there).
+- `configure.py` installs desk.py with the rest of the skill.
+
 ### Attachments and folders
 
 The desktop composer supports PNG, JPEG, WebP and GIF images, UTF-8 files,
