@@ -296,6 +296,8 @@ def start(announce):
     on_news = announce
     if any(not r.get("done") for r in _runs()):
         _watch()
+    if available():
+        threading.Thread(target=_watch_jobs, daemon=True, name="hermes-jobs").start()
 
 
 # ---- scheduled jobs and where she works ------------------------------------
@@ -433,6 +435,85 @@ def set_works_on(target):
                         if target == "fedora" else "Done: computer work now happens on the Mac.")
             return "Hermes couldn't flip the switch: " + text[:200]
     return f"Switching to {'Fedora' if target == 'fedora' else 'the Mac'}; Hermes is still on it."
+
+
+# ---- telling their phone when a scheduled job has run -------------------------
+# Every scheduled job's run is pushed through ntfy (process.push): its name,
+# whether it worked, and the end of what Hermes said. Hermes keeps the full
+# result, which the app's Work mode opens with "Result".
+
+JOBS_SEEN = "hermes_jobs_seen"
+JOB_POLL_SECONDS = 60
+
+
+def _job_result(name):
+    """The last thing Hermes said in the newest run of the job called `name`."""
+    try:
+        out = _call("GET", "/api/sessions?source=cron&limit=50", timeout=20)
+    except (urllib.error.URLError, OSError, ValueError):
+        return ""
+    chats = (out.get("data") or out.get("sessions") or []) if isinstance(out, dict) else out
+    mine = [c for c in chats if isinstance(c, dict) and str(c.get("title") or "").startswith(f"{name} · ")]
+    if not mine:
+        return ""
+    newest = max(mine, key=lambda c: c.get("started_at") or 0)
+    try:
+        got = _call("GET", f"/api/sessions/{newest['id']}/messages?inline_images=false", timeout=20)
+    except (urllib.error.URLError, OSError, ValueError):
+        return ""
+    items = (got.get("data") or got.get("messages") or []) if isinstance(got, dict) else got
+    for m in reversed(items or []):
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            content = m.get("content")
+            if isinstance(content, list):
+                content = " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+            if str(content or "").strip():
+                return str(content).strip()
+    return ""
+
+
+def check_jobs(send=None):
+    """Push each job run that finished since the last look. Returns how many."""
+    from process import push, state
+    send = send or push.send
+    try:
+        jobs = _call("GET", "/api/jobs?include_disabled=true").get("jobs") or []
+    except (urllib.error.URLError, OSError, ValueError):
+        return 0        # the Mac asleep or the tunnel down: look again later
+    seen = state.get(JOBS_SEEN, None)
+    first = seen is None
+    seen = dict(seen or {})
+    told = 0
+    for job in jobs:
+        jid, ran = job.get("id"), job.get("last_run_at")
+        if not jid or not ran or seen.get(jid) == ran:
+            continue
+        seen[jid] = ran
+        if first:
+            continue    # don't replay old runs the first time the bridge looks
+        name = str(job.get("name") or "Scheduled job")
+        ok = (job.get("last_status") or "ok") == "ok" and not job.get("last_error")
+        said = _job_result(name) if ok else str(job.get("last_error") or "")
+        nxt = _when(job.get("next_run_at")) if job.get("state") not in ("completed", "paused") else ""
+        text = (said or ("It ran." if ok else "It failed.")).strip()[-1500:]
+        if nxt:
+            text += f"\n\nNext run: {nxt}."
+        send(text, title=f"{'Done' if ok else 'Failed'}: {name}"[:120],
+             tags=["white_check_mark"] if ok else ["warning"], priority=None if ok else 4)
+        told += 1
+        print(f"[hermes] job {jid} ran ({'ok' if ok else 'failed'}); pushed", flush=True)
+    live = {j.get("id") for j in jobs}
+    state.put(JOBS_SEEN, {k: v for k, v in seen.items() if k in live})
+    return told
+
+
+def _watch_jobs():
+    while True:
+        try:
+            check_jobs()
+        except Exception as e:
+            print(f"[hermes] jobs watch: {type(e).__name__}: {e}", flush=True)
+        time.sleep(JOB_POLL_SECONDS)
 
 
 SPECS = [

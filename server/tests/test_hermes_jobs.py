@@ -91,3 +91,33 @@ def test_set_works_on_reports_a_failed_switch(api, monkeypatch):
     replies[("POST", "/v1/runs")] = {"run_id": "run_2"}
     monkeypatch.setattr(hermes, "_status", lambda run_id: {"status": "failed", "output": "no such file"})
     assert hermes.set_works_on("mac").startswith("Hermes couldn't flip the switch")
+
+
+def test_finished_jobs_are_pushed_once(api, monkeypatch):
+    calls, replies = api
+    store = {}
+    from process import state
+    monkeypatch.setattr(state, "get", lambda key, default=None: store.get(key, default))
+    monkeypatch.setattr(state, "put", lambda key, value: store.__setitem__(key, value))
+    jobs = [{"id": "a1", "name": "Lab check", "last_run_at": "t1", "last_status": "ok",
+             "state": "scheduled", "next_run_at": "2026-12-18T08:00:00+00:00"}]
+    replies[("GET", "/api/jobs")] = lambda body: {"jobs": jobs}
+    replies[("GET", "/api/sessions")] = {"object": "list", "data": [
+        {"id": "old", "title": "Lab check · Dec 16 08:00", "started_at": 1},
+        {"id": "new", "title": "Lab check · Dec 17 08:00", "started_at": 2},
+        {"id": "x", "title": "Other · Dec 17", "started_at": 3}]}
+    replies[("GET", "/api/sessions/new/messages")] = {"data": [
+        {"role": "user", "content": "check"}, {"role": "assistant", "content": "All 5 nodes are up."}]}
+    sent = []
+    send = lambda text, **kw: sent.append((text, kw))
+    assert hermes.check_jobs(send) == 0          # first look only remembers
+    assert hermes.check_jobs(send) == 0          # nothing new
+    jobs[0]["last_run_at"] = "t2"
+    assert hermes.check_jobs(send) == 1
+    text, kw = sent[-1]
+    assert text.startswith("All 5 nodes are up.") and "Next run" in text
+    assert kw["title"] == "Done: Lab check"
+    jobs[0].update(last_run_at="t3", last_status="error", last_error="Model unreachable")
+    assert hermes.check_jobs(send) == 1
+    assert sent[-1][0].startswith("Model unreachable") and sent[-1][1]["title"] == "Failed: Lab check"
+    assert hermes.check_jobs(send) == 0

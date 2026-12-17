@@ -273,6 +273,9 @@ lists them with when they run next and how the last run went, and has
   lab2 mic, the app's Gemma chat) she has `schedule_job`, `scheduled_jobs`,
   `cancel_job` and `set_works_on`, which call the same Hermes API. A timer
   only rings; work goes to a job.
+- When a job runs, her bridge pushes it to your phone through ntfy ("Done: …"
+  or "Failed: …", with the end of what Hermes said and the next run), checking
+  once a minute. The full result stays in Work mode under Result.
 - Jobs run on Hermes's default model (Qwen4 on lab3), so a screen job takes a
   few minutes. Each job's prompt tells it to check `desk.py where` first, so
   it works on whichever computer "Works on" says when it runs.
