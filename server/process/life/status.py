@@ -26,6 +26,17 @@ _talk = {"at": 0.0}       # the last message either of them sent
 _cache = {"labs": [], "model": None, "at": 0.0}
 _face = {"face": None, "set_at": float("-inf"), "n": 0}
 _events = []              # [{kind, at}] from the bot, newest last
+_reply = {"text": None, "at": None}
+_hello = {"at": 0.0, "busy": False}
+REPLY_MAX = 180
+HELLO_EVERY = 10          # seconds; the bot limits a double tap to this too
+HELLO_SAID = "hi (on the desk bot)"
+HELLO_NOTE = """
+
+(From the app, not from them: they just double-tapped your desk bot to say hi,
+so they're in the room by the homelab. Say hello back in a sentence or two; it
+shows on the bot's little screen as well as in your chat. You can set your
+face on it with desk_bot if you like.)"""
 
 # The bot's v1.1 contract: her own look on its screen (desk-bot-status-contract.md).
 LOOKS = ("plain", "fond", "soft", "curious", "focused", "eager", "happy", "sleepy",
@@ -77,17 +88,28 @@ def last_talk():
         return _talk["at"]
 
 
+def cut(text, limit):
+    """At most `limit` characters, ending at a sentence end when one is near."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit - 1]
+    ends = [m.end() for m in re.finditer(r"[.!?…](?=\s|$)", head)]
+    if ends and ends[-1] >= limit // 3:
+        return head[:ends[-1]].rstrip() + " …"
+    return head.rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+
+
 def said(text):
-    """Her latest message to them, for `line`."""
+    """Her latest message to them, for `line` and `reply`."""
     text = re.sub(r"\*[^*\n]+\*", " ", text if isinstance(text, str) else "")
     text = " ".join(text.split())
     if not text:
         return
-    if len(text) > 90:
-        text = text[:89].rstrip() + "…"
+    now = time.time()
     with _lock:
-        _line.update(text=text, at=int(time.time()))
-        _talk["at"] = time.time()
+        _line.update(text=cut(text, 90), at=int(now))
+        _reply.update(text=cut(text, REPLY_MAX), at=int(now))
+        _talk["at"] = now
 
 
 def _diary_texts():
@@ -144,11 +166,46 @@ def face(now=None):
         return dict(f) if f and f["until"] > now else None
 
 
+def say_hello(now=None, run=None):
+    """A double tap on the bot is them saying hi: she answers it as a real
+    turn, in the background. False when one is already going or too soon."""
+    now = time.time() if now is None else now
+    with _lock:
+        if _hello["busy"] or now - _hello["at"] < HELLO_EVERY:
+            return False
+        _hello.update(busy=True, at=now)
+
+    def turn():
+        try:
+            from process import idle
+            from process.llm_funcs.llm_scr import llm_stream, save_turn
+            pieces = list(llm_stream(HELLO_SAID, extra_system=HELLO_NOTE))
+            if "" in pieces:   # empty pieces mark tool use; her answer is what follows
+                last = max(i for i, p in enumerate(pieces) if p == "")
+                pieces = pieces[last + 1:] or pieces
+            reply = "".join(pieces).strip()
+            if reply:
+                save_turn(HELLO_SAID, reply)
+                idle.note_interaction()
+                print(f"[life] desk bot hi; marina: {reply[:120]}", flush=True)
+        except Exception as e:
+            print(f"[life] desk bot hi failed: {type(e).__name__}: {e}", flush=True)
+        finally:
+            with _lock:
+                _hello["busy"] = False
+
+    (run or (lambda f: threading.Thread(target=f, daemon=True, name="bot-hello").start()))(turn)
+    return True
+
+
 def bot_event(kind, at=None, now=None):
     """The bot says they touched it. False for a kind it doesn't know."""
     now = time.time() if now is None else now
     if kind not in EVENT_KINDS:
         return False
+    if kind == "hi":
+        say_hello(now)
+        return True       # the turn itself tells her; no note as well
     try:
         at = float(at)
         at = at if now - 86400 < at <= now + 60 else now
@@ -297,6 +354,7 @@ def snapshot(now=None):
     with _lock:
         free = dict(_free)
         line = dict(_line)
+        reply = dict(_reply)
         done = dict(_done)
         cache = dict(_cache)
         talk = _talk["at"]
@@ -350,6 +408,7 @@ def snapshot(now=None):
         "poll": poll,
         # Extra fields (allowed by the contract): for later use.
         "face": face(now),
+        "reply": reply if reply["text"] else None,
         "activity": free["activity"] if free["since"] else "",
         "to_show": len(show),
     }

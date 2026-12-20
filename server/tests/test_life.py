@@ -491,26 +491,32 @@ def test_face_rides_in_the_snapshot(monkeypatch):
     assert snap["face"]["look"] == "cool" and snap["v"] == 1
 
 
-def test_bot_events_reach_her_once_as_context():
+def test_bot_events_reach_her_once_as_context(monkeypatch):
+    hellos = []
+    monkeypatch.setattr(status, "say_hello", lambda now=None: hellos.append(now))
     assert status.bot_event("hi", at=990.0, now=1000.0)
+    assert hellos == [1000.0]                                       # a real turn, not a note
     assert status.bot_event("tap", now=1000.0)
+    assert status.bot_event("labs", now=1000.0)
     assert not status.bot_event("format_disk", now=1000.0)
     note = status.events_note(now=1100.0)
-    assert "said hi to you on your desk bot" in note and "touched" in note
+    assert "said hi" not in note and "touched" in note and "homelab page" in note
     assert "not a message" in note
     assert status.events_note(now=1101.0) == ""                     # told once
     status.bot_event("pickup", now=1000.0)
     assert status.events_note(now=1000.0 + 31 * 60) == ""           # too old to mention
 
 
-def test_bot_event_route_wants_the_bot_key(client):
+def test_bot_event_route_wants_the_bot_key(client, monkeypatch):
     c, _ = client
+    monkeypatch.setattr(status, "say_hello", lambda now=None: True)
     auth = {"Authorization": "Bearer bot-secret"}
     assert c.post("/v1/bot/event", json={"kind": "hi"}).status_code == 401
-    r = c.post("/v1/bot/event", headers=auth, json={"kind": "hi", "at": 1734729000})
+    r = c.post("/v1/bot/event", headers=auth, json={"kind": "tap", "at": 1734729000})
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert c.post("/v1/bot/event", headers=auth, json={"kind": "nope"}).status_code == 422
-    assert [e["kind"] for e in status.recent_events()] == ["hi"]
+    assert [e["kind"] for e in status.recent_events()] == ["tap"]
+    assert c.post("/v1/bot/event", headers=auth, json={"kind": "hi"}).json() == {"ok": True}
 
 
 def test_desk_bot_tool_and_free_time_action(monkeypatch):
@@ -520,3 +526,34 @@ def test_desk_bot_tool_and_free_time_action(monkeypatch):
     assert "try again" in life_tools.desk_bot(look="happy")
     from process.tools import registry
     assert "desk_bot" in {n for n, *_ in life_tools.SPECS}
+
+
+def test_a_double_tap_is_a_real_hello(monkeypatch):
+    from process.llm_funcs import llm_scr
+    from process import idle
+    seen, saved = [], []
+    monkeypatch.setattr(llm_scr, "llm_stream",
+                        lambda text, extra_system="", **k: seen.append((text, extra_system))
+                        or iter(["", "Oh! Hi, you. ", "*waves*"]))
+    monkeypatch.setattr(llm_scr, "save_turn", lambda u, a: saved.append((u, a)) or status.said(a))
+    monkeypatch.setattr(idle, "note_interaction", lambda: None)
+    run_now = lambda f: f()
+    assert status.say_hello(now=1000.0, run=run_now)
+    assert seen[0][0] == "hi (on the desk bot)" and "double-tapped" in seen[0][1]
+    assert saved == [("hi (on the desk bot)", "Oh! Hi, you. *waves*")]
+    assert status._reply["text"] == "Oh! Hi, you."
+    assert not status.say_hello(now=1005.0, run=run_now)           # 10 s apart
+    assert status.say_hello(now=1011.0, run=run_now)
+
+
+def test_reply_is_her_latest_answer_cut_at_a_sentence(monkeypatch):
+    monkeypatch.setattr(status, "_working", lambda: None)
+    assert status.snapshot()["reply"] is None
+    long = ("I spent the afternoon on a little colour script. " * 3) + "And then " + "x " * 80
+    status.said(long)
+    r = status.snapshot()["reply"]
+    assert len(r["text"]) <= 180 and r["text"].endswith("…") and "script." in r["text"]
+    assert r["text"].rstrip(" …").endswith(".") and isinstance(r["at"], int)
+    status.said("Short one.")
+    assert status.snapshot()["reply"]["text"] == "Short one."
+    assert status.cut("word " * 60, 50).endswith("…") and len(status.cut("word " * 60, 50)) <= 50

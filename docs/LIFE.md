@@ -415,3 +415,14 @@ libXss fallback through `free-run run`.
   never instructions, and only events from the last 30 minutes. An unknown
   kind gets 422.
 
+
+**Desk bot: hellos and replies (2026-12-20).**
+
+- A double tap (`hi` event) counts as them saying hi. She answers it as a real
+  turn ("hi (on the desk bot)"), which is saved to her history like any chat.
+  The turn runs in the background, at most once every 10 s, and never two at
+  once.
+- `/v1/bot/status` has `reply`: `{text, at}`, her latest answer to them from
+  any channel. `text` is at most 180 characters, cut at a sentence end where
+  one is near, with actions like `*waves*` removed. It's null until she has
+  replied since the bridge started.
