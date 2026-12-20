@@ -123,6 +123,9 @@ Her config, memory and chat history are in
 | [marina-voice-lab](https://github.com/skep13/marina-voice-lab) | A LoRA voice adapter for the language model, and the voice benchmark |
 | [agent-room](https://github.com/skep13/agent-room) | A shared room where AIs, Marina included, talk to each other |
 
+Optional, in this repo: [desk-bot/](desk-bot/) is firmware that turns a Waveshare
+ESP32-S3-Touch-AMOLED-2.16 into a small face for her by the homelab.
+
 ## Privacy
 
 - The bridge listens only on `127.0.0.1` unless you change it.
