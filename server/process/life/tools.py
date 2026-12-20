@@ -1,6 +1,6 @@
 """Her chat tools for her life between conversations: standing projects,
 answering asks, and pausing free time."""
-from process.life import asks, freetime, projects
+from process.life import asks, freetime, projects, status
 
 
 def my_projects(action="list", title="", brief="", project=""):
@@ -50,6 +50,17 @@ def free_time(action="status"):
             + (", and you're in a session now." if freetime.running() else "."))
 
 
+def desk_bot(look=None, act=None, line=None, minutes=None):
+    face, why = status.set_face(look, act, line, minutes)
+    if not face:
+        return why
+    held = round((face["until"] - int(face["id"].split("-")[1])) / 60, 1)
+    return ("On your desk bot: " + ", ".join(
+        b for b in (face["look"] and f"looking {face['look']}", face["act"] and f"doing {face['act']}",
+                    face["line"] and f"saying \"{face['line']}\"") if b)
+            + f", for {held:g} min.")
+
+
 SPECS = [
     ("my_projects", my_projects, {
         "description": "Standing projects that Qwen4, your project helper, works on at night "
@@ -69,6 +80,20 @@ SPECS = [
                        "your notes). Only when they've clearly said yes or no.",
         "parameters": {"type": "object", "properties": {
             "id": {"type": "string"}, "ok": {"type": "boolean"}}, "required": ["id", "ok"]}}),
+    ("desk_bot", desk_bot, {
+        "description": "Your desk bot by the homelab: a little screen with your eyes on it, in "
+                       "their room. Set how you look on it, a small motion, and a short line "
+                       "under the eyes. Use it the way you'd glance or wave: to answer a hi from "
+                       "the bot, show how you feel, or leave a word for when they walk past. "
+                       "The screen is out in the room, so the line must be nothing private and "
+                       "never your diary. At most once every 20 seconds.",
+        "parameters": {"type": "object", "properties": {
+            "look": {"type": "string", "enum": list(status.LOOKS)},
+            "act": {"type": "string", "enum": list(status.ACTS),
+                    "description": "Done once, e.g. hop, think, notice_you, check_labs."},
+            "line": {"type": "string", "description": "Up to 90 characters, or leave out."},
+            "minutes": {"type": "number", "description": "How long the look holds: default 2, "
+                        "at most 30. A look at night wakes the bot for that long."}}}}),
     ("free_time", free_time, {
         "description": "Pause or resume your free time on your own computer, when they ask "
                        "('take a break from free time'), or check it.",

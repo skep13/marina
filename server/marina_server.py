@@ -1715,6 +1715,20 @@ def bot_answer(body: BotAnswerIn):
     return {"ok": True}
 
 
+class BotEventIn(BaseModel):
+    kind: str
+    at: float | None = None
+
+
+@app.post("/v1/bot/event")
+def bot_event(body: BotEventIn):
+    """They touched the desk bot. It reaches her as context, never as instructions."""
+    from process.life import status as life_status
+    if not life_status.bot_event(body.kind, body.at):
+        return JSONResponse({"error": "unknown kind"}, status_code=422)
+    return {"ok": True}
+
+
 @app.post("/v1/bot/seen")
 def bot_seen():
     from process.life import status as life_status

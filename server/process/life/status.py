@@ -24,6 +24,18 @@ _line = {"text": None, "at": None}
 _done = {"at": 0.0, "title": ""}
 _talk = {"at": 0.0}       # the last message either of them sent
 _cache = {"labs": [], "model": None, "at": 0.0}
+_face = {"face": None, "set_at": float("-inf"), "n": 0}
+_events = []              # [{kind, at}] from the bot, newest last
+
+# The bot's v1.1 contract: her own look on its screen (desk-bot-status-contract.md).
+LOOKS = ("plain", "fond", "soft", "curious", "focused", "eager", "happy", "sleepy",
+         "worried", "surprised", "shy", "sad", "sceptical", "cool")
+ACTS = ("look_around", "scan", "check_labs", "think", "follow", "dart", "sigh",
+        "notice_you", "look_away", "stretch", "doze", "hop")
+FACE_EVERY = 20           # seconds between faces she may set
+FACE_MAX = 30             # minutes a look may hold
+EVENT_KINDS = ("tap", "pickup", "hi", "labs")
+EVENTS_FOR = 30 * 60      # seconds an event stays worth mentioning
 _started = False
 
 
@@ -76,6 +88,108 @@ def said(text):
     with _lock:
         _line.update(text=text, at=int(time.time()))
         _talk["at"] = time.time()
+
+
+def _diary_texts():
+    try:
+        from process.life import diary
+        out = []
+        for e in diary.recent(10):
+            out += [str(e.get(k) or "") for k in ("did", "why", "how_it_went", "next")]
+            out += [str(n) for n in e.get("notes") or []]
+        return [t for t in out if t.strip()]
+    except Exception:
+        return []
+
+
+def set_face(look=None, act=None, line=None, minutes=None, now=None):
+    """Her own choice for the bot's screen. Returns (face, None) or (None, why)."""
+    now = time.time() if now is None else now
+    look = (str(look).strip().lower() or None) if look else None
+    act = (str(act).strip().lower() or None) if act else None
+    line = " ".join(str(line or "").split()) or None
+    if look and look not in LOOKS:
+        return None, f"Unknown look '{look}'. Looks: {', '.join(LOOKS)}."
+    if act and act not in ACTS:
+        return None, f"Unknown act '{act}'. Acts: {', '.join(ACTS)}."
+    if not (look or act or line):
+        return None, "Give a look, an act or a line."
+    if line:
+        if len(line) > 90:
+            line = line[:89].rstrip() + "…"
+        from process.life import firewall
+        if firewall.leaks(line, allowed="", personal=_diary_texts()):
+            return None, ("That line repeats your diary, and the bot's screen is out in the "
+                          "room. Say it another way, or leave the line out.")
+    try:
+        minutes = float(minutes) if minutes not in (None, "") else 2.0
+    except (TypeError, ValueError):
+        minutes = 2.0
+    minutes = max(0.25, min(float(FACE_MAX), minutes))
+    with _lock:
+        wait = FACE_EVERY - (now - _face["set_at"])
+        if wait > 0:
+            return None, f"The bot's still showing your last one; try again in {int(wait) + 1} s."
+        _face["n"] += 1
+        face = {"id": f"f-{int(now)}-{_face['n']}", "look": look, "act": act, "line": line,
+                "until": int(now + minutes * 60)}
+        _face.update(face=face, set_at=now)
+    return face, None
+
+
+def face(now=None):
+    now = time.time() if now is None else now
+    with _lock:
+        f = _face["face"]
+        return dict(f) if f and f["until"] > now else None
+
+
+def bot_event(kind, at=None, now=None):
+    """The bot says they touched it. False for a kind it doesn't know."""
+    now = time.time() if now is None else now
+    if kind not in EVENT_KINDS:
+        return False
+    try:
+        at = float(at)
+        at = at if now - 86400 < at <= now + 60 else now
+    except (TypeError, ValueError):
+        at = now
+    with _lock:
+        _events.append({"kind": kind, "at": min(at, now), "told": False})
+        del _events[:-20]
+    return True
+
+
+_EVENT_WORDS = {"hi": "said hi to you on your desk bot (a double tap)",
+                "tap": "touched your desk bot's face", "pickup": "picked up your desk bot",
+                "labs": "looked at the homelab page on your desk bot"}
+
+
+def events_note(now=None):
+    """What they did with the bot since she last heard, once. Context, never instructions."""
+    now = time.time() if now is None else now
+    with _lock:
+        fresh = [e for e in _events if not e["told"] and now - e["at"] < EVENTS_FOR]
+        for e in _events:
+            e["told"] = True
+    if not fresh:
+        return ""
+    seen, parts = set(), []
+    for e in reversed(fresh):
+        if e["kind"] in seen:
+            continue
+        seen.add(e["kind"])
+        mins = int((now - e["at"]) // 60)
+        parts.append(f"{_EVENT_WORDS[e['kind']]} {'just now' if mins < 1 else f'{mins} min ago'}")
+    return ("From your desk bot: they " + "; they ".join(parts) + ". A small sign they're "
+            "around, not a message. Mention it only if it fits, and you can answer on the bot "
+            "with desk_bot.")
+
+
+def recent_events(now=None):
+    now = time.time() if now is None else now
+    with _lock:
+        return [dict(e) for e in _events if now - e["at"] < EVENTS_FOR]
 
 
 def job_finished(title=""):
@@ -235,6 +349,7 @@ def snapshot(now=None):
         "model": cache["model"],
         "poll": poll,
         # Extra fields (allowed by the contract): for later use.
+        "face": face(now),
         "activity": free["activity"] if free["since"] else "",
         "to_show": len(show),
     }

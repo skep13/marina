@@ -455,3 +455,68 @@ def test_a_finished_run_shows_asks_and_pauses_on_outward_steps():
                             transcript=['terminal {"command": "git push origin main"}'], call=lambda *a, **k: {})
     assert out["paused"] and projects.find(made["id"])[0]["status"] == "paused"
     assert projects.finished("Morning lab check", True, "ok", transcript=[]) is None
+
+
+# ---- desk bot v1.1: her face, and their taps -----------------------------------
+
+def test_she_sets_her_face_and_it_shows_until_it_ends():
+    face, why = status.set_face("sleepy", "think", "Can't decide what to build next.", 5, now=1000.0)
+    assert why is None and face["look"] == "sleepy" and face["act"] == "think"
+    assert face["until"] == 1300 and face["id"].startswith("f-1000-")
+    assert status.face(now=1200.0)["id"] == face["id"]
+    assert status.face(now=1301.0) is None
+    again, why = status.set_face("happy", now=1010.0)
+    assert again is None and "try again" in why                     # 20 s between faces
+    later, _ = status.set_face("happy", now=1021.0)
+    assert later["id"] != face["id"] and later["until"] == 1021 + 120   # 2 min by default
+    assert status.set_face("happy", minutes=600, now=1100.0)[0]["until"] == 1100 + 1800
+
+
+def test_unknown_looks_and_diary_lines_are_refused(monkeypatch):
+    assert "Unknown look" in status.set_face("smug", now=1.0)[1]
+    assert "Unknown act" in status.set_face(act="moonwalk", now=1.0)[1]
+    assert status.set_face(now=1.0)[0] is None
+    monkeypatch.setattr(status, "_diary_texts",
+                        lambda: ["I felt lonely and sad about the argument with my sister today"])
+    face, why = status.set_face("sad", line="lonely and sad about the argument with my sister", now=1.0)
+    assert face is None and "diary" in why
+    assert status.set_face("happy", line="x" * 200, now=1.0)[0]["line"].endswith("…")
+
+
+def test_face_rides_in_the_snapshot(monkeypatch):
+    monkeypatch.setattr(status, "_working", lambda: None)
+    assert status.snapshot()["face"] is None
+    status.set_face("cool", "hop")
+    snap = status.snapshot()
+    assert snap["face"]["look"] == "cool" and snap["v"] == 1
+
+
+def test_bot_events_reach_her_once_as_context():
+    assert status.bot_event("hi", at=990.0, now=1000.0)
+    assert status.bot_event("tap", now=1000.0)
+    assert not status.bot_event("format_disk", now=1000.0)
+    note = status.events_note(now=1100.0)
+    assert "said hi to you on your desk bot" in note and "touched" in note
+    assert "not a message" in note
+    assert status.events_note(now=1101.0) == ""                     # told once
+    status.bot_event("pickup", now=1000.0)
+    assert status.events_note(now=1000.0 + 31 * 60) == ""           # too old to mention
+
+
+def test_bot_event_route_wants_the_bot_key(client):
+    c, _ = client
+    auth = {"Authorization": "Bearer bot-secret"}
+    assert c.post("/v1/bot/event", json={"kind": "hi"}).status_code == 401
+    r = c.post("/v1/bot/event", headers=auth, json={"kind": "hi", "at": 1734729000})
+    assert r.status_code == 200 and r.json() == {"ok": True}
+    assert c.post("/v1/bot/event", headers=auth, json={"kind": "nope"}).status_code == 422
+    assert [e["kind"] for e in status.recent_events()] == ["hi"]
+
+
+def test_desk_bot_tool_and_free_time_action(monkeypatch):
+    from process.life import tools as life_tools
+    out = life_tools.desk_bot(look="fond", act="notice_you", line="Hi back!")
+    assert "looking fond" in out and "Hi back!" in out
+    assert "try again" in life_tools.desk_bot(look="happy")
+    from process.tools import registry
+    assert "desk_bot" in {n for n, *_ in life_tools.SPECS}

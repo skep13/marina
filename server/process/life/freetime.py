@@ -219,6 +219,7 @@ to click. Reply with ONLY one JSON action:
 {{"action": "write", "path": "project/file.txt", "text": "..."}}
 {{"action": "note", "text": "a line for your diary"}}
 {{"action": "ask", "what": "something outward you'd like their OK for", "why": "..."}}
+{{"action": "bot", "look": "happy", "act": "hop", "line": "optional, nothing private"}}  (your desk bot in their room)
 {{"action": "done"}}"""
 
 WRITE_UP = """Your free time is over. Your plan was: {plan}
@@ -396,6 +397,12 @@ def session(complete=None, machine=None, now=None):
             if kind == "note":
                 notes.append(str(action.get("text") or "")[:300])
                 record({"did": "made a note"})
+                continue
+            if kind == "bot":
+                got, why = status.set_face(action.get("look"), action.get("act"), action.get("line"),
+                                           action.get("minutes"))
+                record({"did": f"set the desk bot: {got['look'] or ''} {got['act'] or ''}".strip()
+                        if got else f"desk bot: {why}"})
                 continue
             if kind == "ask":
                 ask = asks.add(action.get("what"), action.get("why"), source="free_time")

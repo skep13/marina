@@ -594,6 +594,8 @@ def turn_notes(history, user_input=None):
         from process.life import asks, showtell
         offer(lambda: showtell.note(history))
         offer(asks.note)
+        from process.life import status as life_status
+        offer(life_status.events_note)
         # Their first message of the day: the weather, calendar, lists, lab.
         from process import brief
         offer(brief.note)

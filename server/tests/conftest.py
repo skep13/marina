@@ -31,5 +31,7 @@ def _her_life_stays_out_of_the_repo(tmp_path, monkeypatch):
     showtell.forget_offers()
     status.free_time_ended()
     status.talked(0.0)
+    status._face.update(face=None, set_at=float("-inf"))
+    status._events.clear()
     yield
 

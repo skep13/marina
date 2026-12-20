@@ -401,3 +401,17 @@ libXss fallback through `free-run run`.
   free-time files.
 - **H:** the Narwhal Mac tool runner isn't in this repo (Narwhal is retired), so
   its path deny list belongs wherever that app lives, if it still runs.
+
+**Desk bot v1.1 (2026-12-20): she drives the face.** Live on ct110 (backup
+`/root/server.bak-before-bot-v11.tgz`).
+
+- Her tool `desk_bot(look, act, line, minutes)` and the free-time action
+  `bot` set `face` in `/v1/bot/status`: `{id, look, act, line, until}`.
+  - It can be set at most once every 20 s.
+  - A look holds 2 minutes by default and 30 at most.
+  - A line that repeats her diary is refused, because the screen is in the room.
+- `POST /v1/bot/event {kind: tap|pickup|hi|labs, at}` (bot key only) records
+  that they touched the bot. Her next reply gets it once as a note: context,
+  never instructions, and only events from the last 30 minutes. An unknown
+  kind gets 422.
+
