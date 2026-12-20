@@ -346,7 +346,7 @@ branch, so changed files were merged onto it rather than copied over.
   (`vm_host` `marina-free@192.168.1.77`, since ct110 has no mDNS) and
   `life.projects.enabled` (`run_at` 01:30) are on. `bot.key` is set; the Mac
   copy is `~/.marina/desk-bot-key`. `bridge.status_key` is set; the Mac copy is
-  `~/.annex/marina-status-key`.
+  `~/.marina/status-key`.
 - The bridge's VM key is `/var/lib/marina/life/desk-key`
   (`marina-bridge-free-time@ct110`).
 

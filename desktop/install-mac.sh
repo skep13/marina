@@ -161,9 +161,9 @@ if [[ "${1:-}" != --app-only ]]; then
   }
   copy_key_if_missing "$HOME/.annex/lab3-key" "$agent_home/.annex/lab3-key"
   # Hermes gets the status-only key, never Marina's own bridge key (docs/LIFE.md).
-  if [[ -s "$HOME/.annex/marina-status-key" ]]; then
+  if [[ -s "$HOME/.marina/status-key" ]]; then
     sudo /usr/bin/install -d -o agent -g "$agent_group" -m 700 "$hermes_home"
-    sudo /usr/bin/install -o agent -g "$agent_group" -m 600 "$HOME/.annex/marina-status-key" "$hermes_home/marina-bridge-key"
+    sudo /usr/bin/install -o agent -g "$agent_group" -m 600 "$HOME/.marina/status-key" "$hermes_home/marina-bridge-key"
   fi
 
   as_agent "$hermes_python" "$stage/hermes/configure.py" --generate-api-key
@@ -235,5 +235,19 @@ if sudo /bin/test -d "$install_stage/previous.app"; then
   printf 'Old app backed up to %s\n' "$backup/Marina.app"
 fi
 sudo /bin/rmdir "$install_stage"
+
+# The hand-off mailbox (scripts/agents) gives Qwen4 and ChatGPT work through
+# Hermes's API, so it needs Hermes's key in this account too.
+if ( umask 077; mkdir -p "$HOME/.marina"
+     as_agent "$hermes_python" -I "$stage/hermes/configure.py" --export-desktop-keys \
+       | /usr/bin/python3 -c 'import json, sys; sys.stdout.write(json.load(sys.stdin).get("hermes") or "")' \
+       > "$HOME/.marina/hermes-api-key.new" ) && [[ -s "$HOME/.marina/hermes-api-key.new" ]]; then
+  mv "$HOME/.marina/hermes-api-key.new" "$HOME/.marina/hermes-api-key"
+else
+  printf '%s\n' "Couldn't save Hermes's key for the hand-off mailbox; Qwen4 and ChatGPT hand-offs won't run." >&2
+fi
+rm -f "$HOME/.marina/hermes-api-key.new"
+bash scripts/agents/install.sh || printf '%s\n' "The hand-off mailbox didn't install; run scripts/agents/install.sh." >&2
+
 /usr/bin/open "$app"
 printf '%s\n' "Marina is installed at the Dock application's existing path."

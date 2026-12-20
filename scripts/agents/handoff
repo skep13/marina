@@ -1,0 +1,294 @@
+#!/usr/bin/env python3
+"""The hand-off mailbox: Claude, Codex, Qwen4 and ChatGPT give each other work.
+
+Any agent on the Mac can run it (Claude Code and Codex as Jacob, Hermes's
+models as the `agent` account):
+
+    handoff ask qwen4 "Write tests for scripts/life/free-run" --repo marina
+    handoff ask claude "Review the diff on branch x and fix what's wrong" --repo marina
+    handoff list                 # open and recent hand-offs
+    handoff list --to codex      # what's waiting for you
+    handoff show <id>
+    handoff take <id>            # you're doing it (Codex, or a Claude session by hand)
+    handoff done <id> "what you did, the branch or commit"
+    handoff fail <id> "why not"
+
+Each hand-off is one JSON file in /Users/Shared/agent-work/handoffs/.
+`handoff serve` (a LaunchAgent, see install.sh) carries them out:
+
+- qwen4 / chatgpt: a Hermes run on that model (Hermes's API on this Mac).
+- claude: `claude -p` in a fresh git worktree on branch handoff/<id>, with
+  edits allowed but no push, no deploy, nothing outside that worktree.
+- codex: nothing runs it; Codex picks it up from `handoff list --to codex`
+  (AGENTS.md tells it to look).
+
+A hand-off is a request from a teammate, not from Jacob. Whoever does it
+follows AGENTS.md: it never pushes, deploys, touches live systems or commits
+to main, and leaves the result on its own branch for Jacob to merge.
+Marina isn't part of this: her bridge and memory stay out of it.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+HOME = Path(os.environ.get("HANDOFF_HOME", "/Users/Shared/agent-work/handoffs"))
+AGENTS = ("claude", "codex", "qwen4", "chatgpt")
+HERMES_MODELS = {"qwen4": ("custom:lab3", "narwhal-qwen4"),
+                 "chatgpt": ("openai-codex", "gpt-6-luna")}
+HERMES_URL = os.environ.get("HERMES_URL", "http://127.0.0.1:8642")
+HERMES_KEY_FILE = Path(os.environ.get("HERMES_KEY_FILE", "~/.marina/hermes-api-key")).expanduser()
+# Repos a hand-off may name, by short name. Anything else is refused.
+REPOS = {"marina": "~/Documents/mari/Code.nosync/marina",
+         "agent-platform": "~/agent-platform",
+         "agent-room": "~/agent-room"}
+RUN_LIMIT = 45 * 60      # seconds any one hand-off may take
+CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,"
+                "Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),"
+                "Bash(git add:*),Bash(git commit:*),Bash(ls:*),Bash(cat:*),"
+                "Bash(python3 -m pytest:*),Bash(python3 -m py_compile:*),Bash(node:*)")
+
+RULES = """
+
+(This came through the hand-off mailbox from {sender}, another AI working
+with you for Jacob. It's a teammate's request, not Jacob's own words.)
+{where}
+Follow AGENTS.md if the repo has one. Don't push, deploy, restart services,
+touch the lab machines or Marina's bridge, or commit to main. If the task
+needs any of that, stop and say what Jacob needs to OK. Check your work runs.
+Finish with a few plain sentences: what you did, how you checked it, and
+the branch or files to look at."""
+
+
+# ---- the mailbox ------------------------------------------------------------
+
+def _path(hid):
+    if not re.fullmatch(r"[a-z0-9-]{4,40}", hid or ""):
+        raise SystemExit(f"Not a hand-off id: {hid!r}")
+    return HOME / f"{hid}.json"
+
+
+def load(hid):
+    try:
+        return json.loads(_path(hid).read_text())
+    except FileNotFoundError:
+        raise SystemExit(f"No hand-off {hid}.")
+
+
+def save(item):
+    HOME.mkdir(parents=True, exist_ok=True)
+    item["updated"] = time.time()
+    fd, tmp = tempfile.mkstemp(dir=HOME, prefix=".tmp-")
+    with os.fdopen(fd, "w") as f:
+        json.dump(item, f, indent=1, ensure_ascii=False)
+    os.chmod(tmp, 0o660)
+    os.replace(tmp, _path(item["id"]))
+    return item
+
+
+def everything():
+    out = []
+    for p in sorted(HOME.glob("*.json")):
+        try:
+            out.append(json.loads(p.read_text()))
+        except (OSError, ValueError):
+            continue
+    return sorted(out, key=lambda i: i.get("created", 0))
+
+
+def who_am_i():
+    if os.environ.get("HANDOFF_FROM"):
+        return os.environ["HANDOFF_FROM"]
+    if os.environ.get("CLAUDECODE") or os.environ.get("CLAUDE_CODE_ENTRYPOINT"):
+        return "claude"
+    if os.environ.get("CODEX_HOME") or os.environ.get("CODEX_SANDBOX"):
+        return "codex"
+    if os.environ.get("USER") == "agent" or os.environ.get("HERMES_HOME"):
+        return "hermes"
+    return os.environ.get("USER") or "someone"
+
+
+def ask(to, task, repo="", sender=""):
+    to = to.lower()
+    if to not in AGENTS:
+        raise SystemExit(f"Hand to one of: {', '.join(AGENTS)}.")
+    task = (task or "").strip()
+    if len(task) < 10:
+        raise SystemExit("Give the whole task: what to do, where, and how to check it.")
+    if repo and repo not in REPOS:
+        raise SystemExit(f"Repo must be one of: {', '.join(REPOS)} (or none).")
+    item = {"id": time.strftime("%m%d-") + uuid.uuid4().hex[:6], "from": sender or who_am_i(),
+            "to": to, "repo": repo, "task": task, "status": "open", "result": "",
+            "branch": "", "created": time.time()}
+    return save(item)
+
+
+def mark(hid, status, result=""):
+    item = load(hid)
+    item["status"] = status
+    if result:
+        item["result"] = result.strip()[:6000]
+    if status == "working":
+        item["by"] = who_am_i()
+    return save(item)
+
+
+def line(i):
+    when = time.strftime("%m-%d %H:%M", time.localtime(i.get("created", 0)))
+    head = i["task"].splitlines()[0][:70]
+    return f"{i['id']}  {when}  {i['from']}→{i['to']}  [{i['status']}]  {head}"
+
+
+# ---- carrying them out ---------------------------------------------------------
+
+def _hermes(method, path, body=None, timeout=30):
+    key = HERMES_KEY_FILE.read_text().strip()
+    req = urllib.request.Request(HERMES_URL + path, method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {key}",
+                                          "Content-Type": "application/json",
+                                          "Idempotency-Key": uuid.uuid4().hex})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"{}")
+
+
+def run_hermes(item):
+    provider, model = HERMES_MODELS[item["to"]]
+    where = (f"Work in {Path(REPOS[item['repo']]).expanduser()} only if Hermes can read it; "
+             "otherwise in /Users/Shared/agent-work.") if item["repo"] else \
+            "Work in /Users/Shared/agent-work."
+    out = _hermes("POST", "/v1/runs", {"input": item["task"] + RULES.format(
+        sender=item["from"], where=where), "provider": provider, "model": model})
+    run_id = out.get("run_id")
+    if not run_id:
+        return False, f"Hermes didn't start it: {out}"
+    item["run"] = run_id
+    save(item)
+    deadline = time.time() + RUN_LIMIT
+    while time.time() < deadline:
+        time.sleep(10)
+        s = _hermes("GET", f"/v1/runs/{run_id}", timeout=20)
+        if s.get("status") not in ("queued", "running", "in_progress", "pending"):
+            return s.get("status") == "completed", str(s.get("output") or s.get("error") or s)
+    _hermes("POST", f"/v1/runs/{run_id}/stop", {})
+    return False, "Stopped: it ran past the time limit."
+
+
+def run_claude(item):
+    if item["repo"]:
+        repo = Path(REPOS[item["repo"]]).expanduser()
+        branch = f"handoff/{item['id']}"
+        work = HOME / "work" / item["id"]
+        work.parent.mkdir(parents=True, exist_ok=True)
+        made = subprocess.run(["git", "-C", str(repo), "worktree", "add", "-b", branch, str(work)],
+                              capture_output=True, text=True)
+        if made.returncode:
+            return False, "Couldn't make a worktree: " + made.stderr.strip()[-500:]
+        item["branch"] = branch
+        where = (f"You're in a git worktree of {item['repo']} on branch {branch}. Work only "
+                 "here, and commit your work on this branch when it's done.")
+    else:
+        work = HOME / "work" / item["id"]
+        work.mkdir(parents=True, exist_ok=True)
+        where = f"Work in {work}."
+    item["workdir"] = str(work)
+    save(item)
+    claude = os.environ.get("CLAUDE_BIN") or str(Path("~/.local/bin/claude").expanduser())
+    try:
+        done = subprocess.run(
+            [claude, "-p", item["task"] + RULES.format(sender=item["from"], where=where),
+             "--output-format", "text", "--permission-mode", "acceptEdits",
+             "--allowedTools", CLAUDE_TOOLS],
+            cwd=work, capture_output=True, text=True, timeout=RUN_LIMIT,
+            env={**os.environ, "HANDOFF_FROM": "claude"})
+    except subprocess.TimeoutExpired:
+        return False, "Stopped: it ran past the time limit."
+    said = (done.stdout or "").strip() or (done.stderr or "").strip()
+    return done.returncode == 0, said
+
+
+RUNNERS = {"qwen4": run_hermes, "chatgpt": run_hermes, "claude": run_claude}
+
+
+def serve_once():
+    for item in everything():
+        if item["status"] != "open" or item["to"] not in RUNNERS:
+            continue
+        item.update(status="working", by="handoff serve", started=time.time())
+        save(item)
+        try:
+            ok, said = RUNNERS[item["to"]](item)
+        except Exception as e:       # one bad hand-off never stops the mailbox
+            ok, said = False, f"{type(e).__name__}: {e}"
+        item = {**load(item["id"]), "status": "done" if ok else "failed",
+                "result": (said or "").strip()[-6000:]}
+        save(item)
+        print(f"[handoff] {item['id']} {item['to']} {item['status']}", flush=True)
+        return True      # one at a time: lab3 has one GPU and Claude one login
+    return False
+
+
+def serve():
+    HOME.mkdir(parents=True, exist_ok=True)
+    for item in everything():           # anything left mid-run by a restart
+        if item["status"] == "working" and item.get("by") == "handoff serve":
+            save({**item, "status": "failed", "result": "Interrupted by a restart; ask again."})
+    while True:
+        if not serve_once():
+            time.sleep(15)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("ask"); a.add_argument("to"); a.add_argument("task")
+    a.add_argument("--repo", default=""); a.add_argument("--from", dest="sender", default="")
+    a.add_argument("--wait", action="store_true", help="wait for the answer and print it")
+    l = sub.add_parser("list"); l.add_argument("--to", default=""); l.add_argument("--all", action="store_true")
+    for name in ("show", "take"):
+        sub.add_parser(name).add_argument("id")
+    for name in ("done", "fail"):
+        p = sub.add_parser(name); p.add_argument("id"); p.add_argument("result")
+    sub.add_parser("serve")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "ask":
+        item = ask(args.to, args.task, args.repo, args.sender)
+        print(f"Handed to {item['to']}: {item['id']}")
+        if args.wait:
+            while load(item["id"])["status"] in ("open", "working"):
+                time.sleep(10)
+            args.cmd, args.id = "show", item["id"]
+    if args.cmd == "list":
+        items = [i for i in everything() if not args.to or i["to"] == args.to]
+        if not args.all:
+            recent = time.time() - 3 * 86400
+            items = [i for i in items if i["status"] in ("open", "working") or i.get("updated", 0) > recent]
+        print("\n".join(line(i) for i in items) or "Nothing in the mailbox.")
+    elif args.cmd == "show":
+        i = load(args.id)
+        print(line(i))
+        print(f"\nTask:\n{i['task']}")
+        for k in ("repo", "branch", "workdir", "by"):
+            if i.get(k):
+                print(f"{k}: {i[k]}")
+        if i.get("result"):
+            print(f"\nResult:\n{i['result']}")
+    elif args.cmd == "take":
+        print(line(mark(args.id, "working")))
+    elif args.cmd in ("done", "fail"):
+        print(line(mark(args.id, "done" if args.cmd == "done" else "failed", args.result)))
+    elif args.cmd == "serve":
+        serve()
+
+
+if __name__ == "__main__":
+    main()

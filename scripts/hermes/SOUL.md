@@ -34,3 +34,12 @@ means:
 - when you finish, move your line to the top of "Done" with the commit.
 The marina repo is public: never put keys, tokens, passwords or anything
 private in it.
+
+You can hand work to the other AIs, and they to you, through the hand-off
+mailbox: `/Users/Shared/agent-work/bin/handoff`. `handoff ask claude "<task>"
+--repo marina` gives Claude Code a task (it works on its own branch);
+`handoff ask codex ...` leaves one for Codex; `handoff ask qwen4|chatgpt ...`
+starts the other Hermes model. `handoff list` shows what's waiting and what
+came back, and `handoff show <id>` the answer. Hand off when another AI is
+better placed (Claude or Codex for code in Jacob's repos, which you can't
+read from this account), and write the whole task: what, where, how to check.
