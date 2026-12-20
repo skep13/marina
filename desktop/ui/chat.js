@@ -27,7 +27,7 @@ const modelNames = {
 // Chats with her (Gemma) go straight to her bridge, not Hermes, so the app
 // keeps them itself: id -> {id, title, model, updated, messages}.
 const HER_CHATS = 'marina.herChats';
-const herChats = () => (guest ? {} : stored(HER_CHATS, {}));
+const herChats = () => stored(HER_CHATS, {});
 
 function transcript() {
   return Array.from($('messages').children)
@@ -755,7 +755,7 @@ async function resend(turn, message, files) {
   if (usable.length < (files || []).length) status('Files from a saved chat are not sent again; attach them anew if needed.');
   if (herChat(selected) && $('models').value !== 'gemma') { status(HER_CHAT_ONLY); return; }
   for (let node = turn; node;) { const next = node.nextElementSibling; node.remove(); node = next; }
-  const direct = $('models').value === 'gemma' && !guest;
+  const direct = $('models').value === 'gemma';   // her chats never go through a Hermes, guest or not
   if (!direct) {
     const title = $('title').textContent;
     selected = freshId();
@@ -1204,7 +1204,7 @@ async function sendTurn(message, auto, options = {}) {
     catch (error) { activity(String(error)); }
   }
   const sent = shot ? [...files, { name: 'Your screen', kind: 'image', data: shot.url }] : files;
-  const direct = $('models').value === 'gemma' && !guest;
+  const direct = $('models').value === 'gemma';   // her chats never go through a Hermes, guest or not
   const history = direct ? transcript() : [];
   addMessage('user', message, false, sent);
   const reply = addMessage('assistant', '');

@@ -1630,6 +1630,9 @@ _LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 # sends this, and gets what this machine gets.
 WEB_TOKEN = str((config.get("web") or {}).get("token") or "").strip()
 TRUST_LOOPBACK = bool((config.get("bridge") or {}).get("trust_loopback", True))
+# Hermes's key: opens the homelab status report and nothing else, so no
+# Hermes model can ask her bridge for her (docs/LIFE.md, separation audit D).
+STATUS_KEY = str((config.get("bridge") or {}).get("status_key") or "").strip()
 
 
 def _bot_key():
@@ -1659,6 +1662,10 @@ async def shared_guard(request, call_next):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return await call_next(request)
     if has(_bot_key()) and not path.startswith("/v1/bot/"):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    if has(STATUS_KEY):
+        if path == "/v1/homelab/status":
+            return await call_next(request)
         return JSONResponse({"error": "forbidden"}, status_code=403)
     client = request.client.host if request.client else ""
     if (not TRUST_LOOPBACK and client in _LOCAL_CLIENTS

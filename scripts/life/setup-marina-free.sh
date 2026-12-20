@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Set up Marina's free-time user on her VM (marina-desk, VM 103 on lab2).
-# Run as root ON THE VM, once, after the owner has said yes:
-#   scp free-run setup-marina-free.sh bridge-key.pub root@marina-desk:/root/
-#   ssh root@marina-desk bash /root/setup-marina-free.sh /root/bridge-key.pub
+# Run as root ON THE VM, once (2026-12-20: done through marina's sudo, which
+# this script then removes):
+#   scp free-run setup-marina-free.sh bridge-key.pub marina@marina-desk.local:/tmp/
+#   ssh marina@marina-desk.local sudo bash /tmp/setup-marina-free.sh /tmp/bridge-key.pub
 #
 # - user marina-free, home mode 700 (the `marina` user Hermes logs in as
 #   can't read it), no sudo, no password
@@ -70,8 +71,31 @@ table inet marina_free {
   }
 }
 N
+install -d /etc/nftables
 nft list table inet marina_free > /etc/nftables/marina-free.nft
-grep -q marina-free.nft /etc/sysconfig/nftables.conf 2>/dev/null || \
-  echo 'include "/etc/nftables/marina-free.nft"' >> /etc/sysconfig/nftables.conf
-systemctl enable nftables >/dev/null 2>&1 || true
+# Its own unit, so it doesn't fight firewalld over the whole ruleset.
+cat > /etc/systemd/system/marina-free-nft.service <<'U'
+[Unit]
+Description=Outbound limits for Marina's free-time user
+After=network-pre.target firewalld.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/nft delete table inet marina_free
+ExecStart=/usr/sbin/nft -f /etc/nftables/marina-free.nft
+[Install]
+WantedBy=multi-user.target
+U
+systemctl daemon-reload
+systemctl enable marina-free-nft.service
+
+# Hermes logs in to this VM as `marina`. With passwordless sudo it could
+# read marina-free's home, so that goes (admin from now on: `qm guest exec
+# 103` from lab2, or `sudo` with a password).
+if [ "${KEEP_MARINA_SUDO:-0}" != 1 ] && [ -f /etc/sudoers.d/90-cloud-init-users ]; then
+  cp -p /etc/sudoers.d/90-cloud-init-users /root/90-cloud-init-users.bak-before-life
+  sed -i 's/^marina ALL=(ALL) NOPASSWD:ALL/# marina ALL=(ALL) NOPASSWD:ALL  (removed for Marina'"'"'s free time, docs\/LIFE.md)/' \
+    /etc/sudoers.d/90-cloud-init-users
+  visudo -c >/dev/null
+fi
 echo "marina-free is ready. Test from ct110: ssh -i <key> marina-free@marina-desk idle"

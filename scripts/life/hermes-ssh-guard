@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""The forced command on Hermes's root key (marina-hermes@mac) on the lab nodes.
+
+Hermes keeps its root lab access for checks and fixes, but nothing it runs
+may reach Marina's own things: her bridge container (ct110) and its data,
+her VM (103) through the guest agent, or their disks and backups. Her memory
+is hers; Hermes and Qwen4 must never read it (docs/LIFE.md, audit E).
+
+Root can always find a way round a command filter, so this keeps honest
+models honest and logs what it refuses; it is not a sandbox. Interactive
+shells are refused: Hermes runs `ssh labN '<command>'`.
+
+Installed root-owned at /usr/local/sbin/hermes-ssh-guard, and in
+authorized_keys as: command="/usr/local/sbin/hermes-ssh-guard",no-agent-forwarding ssh-ed25519 … marina-hermes@mac
+"""
+import os
+import re
+import subprocess
+import sys
+
+HERS = re.compile(
+    r"\bpct\s+(exec|enter|push|pull|mount|console|unlock|restore|rollback|destroy|snapshot)\s+['\"]?110\b"
+    r"|\blxc-(attach|console|execute)\b[^\n]*\b110\b"
+    r"|\bqm\s+(guest\s+(exec|exec-status|file-read|file-write|passwd)|terminal|monitor|rollback|destroy|snapshot)\s+['\"]?103\b"
+    r"|subvol-110|vm-110-|vm-103-disk|/var/lib/lxc/110\b|lxc-110|qemu-103"
+    r"|/var/lib/marina|marina-free|memory\.json|chat_history\.json|desk-key|hermes-api-key"
+    r"|/proc/[0-9*]+/root|\bnsenter\b"
+    r"|\bvzdump\b[^\n]*\b(110|103)\b|\bzfs\s+(send|clone|mount)\b"
+    r"|\bbase64\s+(-d|--decode)\b[^\n]*\|\s*(ba|z|da)?sh\b", re.I)
+
+
+def log(text):
+    subprocess.run(["logger", "-t", "hermes-ssh-guard", text[:900]], check=False)
+
+
+def main():
+    command = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if not command.strip():
+        log("refused an interactive shell")
+        sys.exit("hermes-ssh-guard: run a command (ssh labN '<command>'); no interactive shell.")
+    if HERS.search(command):
+        log(f"refused: {command}")
+        sys.exit("hermes-ssh-guard: refused. That reaches Marina's own container, VM or data, "
+                 "which Hermes never touches. Ask the owner if it's really needed.")
+    os.execv("/bin/bash", ["bash", "-c", command])
+
+
+if __name__ == "__main__":
+    main()

@@ -30,6 +30,11 @@ def quiet(monkeypatch):
     monkeypatch.setattr(status, "_working", lambda: None)
 
 
+def test_a_restart_is_not_chatting(quiet):
+    status.talked(0.0)
+    assert status.snapshot(now=datetime(2026, 12, 20, 15, 0).timestamp())["state"] == "idle"
+
+
 def test_status_has_the_contract_shape(quiet):
     snap = status.snapshot(now=datetime(2026, 12, 20, 15, 0).timestamp())
     for key in ("v", "at", "state", "mood", "part", "line", "line_at", "job", "show",
@@ -45,7 +50,7 @@ def test_status_order(quiet, monkeypatch):
     status.free_time_started("coding")
     snap = status.snapshot(now)
     assert snap["state"] == "free_time" and snap["line"] == "coding on her own thing"
-    monkeypatch.setattr(idle, "status", lambda: {"quiet_for_seconds": 30})
+    status.talked(now - 30)
     assert status.snapshot(now)["state"] == "chatting"
     monkeypatch.setattr(status, "_working", lambda: {"title": "Pixel editor", "progress": None})
     assert status.snapshot(now)["state"] == "working"
@@ -59,6 +64,7 @@ def test_status_order(quiet, monkeypatch):
 def test_night_and_the_line_she_said(quiet, monkeypatch):
     monkeypatch.setattr(idle, "in_quiet_hours", lambda now=None: True)
     status.said("*smiles* That's actually " + "really " * 30 + "good")
+    status.talked(0.0)                     # said long ago
     snap = status.snapshot(now=datetime(2026, 12, 20, 2, 0).timestamp())
     assert snap["state"] == "night" and snap["part"] == "night" and snap["poll"] == 30
     assert len(snap["line"]) <= 90 and "*" not in snap["line"]
@@ -89,6 +95,22 @@ def test_bot_routes_want_the_bot_key_and_it_opens_nothing_else(client):
     assert c.get("/memory", headers={"Authorization": "Bearer bot-secret"}).status_code == 403
 
 
+def test_vm_idle_falls_back_to_libxss(monkeypatch):
+    from process.life import vm
+    seen = []
+
+    def call(*words, data=b"", timeout=60):
+        seen.append(words[0])
+        if words[0] == "idle":
+            return 1, b"", "No such file or directory: 'xprintidle'"
+        return 0, b"600000\n0\n", ""
+    monkeypatch.setattr(vm, "call", call)
+    assert vm.idle() == (600.0, 0) and seen == ["idle", "run"]
+    monkeypatch.setattr(vm, "call", lambda *a, **k: (1, b"", "broken"))
+    with pytest.raises(vm.VMError):
+        vm.idle()
+
+
 def test_bot_answers_an_ask(client, monkeypatch):
     c, server = client
     auth = {"Authorization": "Bearer bot-secret"}
@@ -98,6 +120,17 @@ def test_bot_answers_an_ask(client, monkeypatch):
     assert asks.approved()[0]["id"] == ask["id"]
     monkeypatch.setattr(server.cfg, "setting", lambda s, k, d=None: False if k == "bot_answers" else d)
     assert c.post("/v1/bot/answer", json={"id": "x", "ok": True}, headers=auth).status_code == 403
+
+
+def test_hermes_status_key_opens_only_the_lab_report(client, monkeypatch):
+    c, server = client
+    monkeypatch.setattr(server, "STATUS_KEY", "status-only")
+    auth = {"Authorization": "Bearer status-only"}
+    assert c.get("/v1/homelab/status", headers=auth).status_code != 403
+    for path in ("/v1/models", "/memory", "/shared/memory", "/v1/bot/status"):
+        assert c.get(path, headers=auth).status_code in (401, 403), path
+    assert c.post("/v1/chat/completions", headers=auth,
+                  json={"model": "marina", "messages": []}).status_code == 403
 
 
 def test_loopback_can_be_made_to_need_a_token(client, monkeypatch):
@@ -318,8 +351,9 @@ def test_a_session_does_things_keeps_a_diary_and_grows(quiet, monkeypatch):
     entry = freetime.session(complete=lambda m, max_tokens=400: next(replies), machine=machine)
     assert entry["did"] == "made a starfield in pygame" and entry["notes"] == ["the stars flicker"]
     verbs = [w[0] for w, _ in machine.calls]
-    assert verbs == ["ls", "write", "run", "click"]
-    assert machine.calls[3][0] == ("click", 100, 50)     # 1280-wide image: no scaling of a fake PNG
+    assert verbs == ["run", "ls", "write", "run", "click", "run"]   # tidy first and last
+    assert machine.calls[4][0] == ("click", 100, 50)
+    assert b"pkill" in machine.calls[0][1] and b"pkill" in machine.calls[-1][1]
     assert showtell.unshown()[0]["title"] == "A starfield"
     assert asks.waiting()[0]["what"] == "Put the starfield on itch.io"
     assert any(f["source"] == store.GROWTH for f in store.all_facts())
@@ -327,12 +361,40 @@ def test_a_session_does_things_keeps_a_diary_and_grows(quiet, monkeypatch):
     assert diary.today_thread().startswith("Earlier today in your free time")
 
 
+def test_she_is_told_when_she_is_stuck(quiet, monkeypatch):
+    monkeypatch.setattr(freetime, "_her_prompt", lambda: "You are Marina.")
+    monkeypatch.setattr(freetime.time, "sleep", lambda s: None)
+    monkeypatch.setattr(freetime, "cfg", lambda k, d: {"max_steps": 5}.get(k, d))
+    prompts = []
+
+    def model(messages, max_tokens=400):
+        content = messages[-1]["content"]
+        text = content[0]["text"] if isinstance(content, list) else content
+        prompts.append(text)
+        if "Your plan" in text:
+            return '{"action": "click", "x": 10, "y": 10}'
+        return '{"plan": "save a file"}' if "feel like" in text else "{}"
+    freetime.session(complete=model, machine=FakeVM())
+    assert any("isn't working" in p for p in prompts)
+
+
 def test_a_session_stops_when_they_message(quiet, monkeypatch):
     monkeypatch.setattr(freetime, "_her_prompt", lambda: "You are Marina.")
-    monkeypatch.setattr(idle, "status", lambda: {"quiet_for_seconds": 0})
+    status.talked(time.time() - 60)          # a message after it began
     entry = freetime.session(complete=lambda m, max_tokens=400: '{"plan": "read about owls"}',
                              machine=FakeVM(), now=time.time() - 120)
     assert entry["interrupted"] and "interrupted" in entry["how_it_went"]
+
+
+def test_paths_she_writes_all_land_in_play():
+    for given in ("~/play/a/b.py", "/home/marina-free/play/a/b.py", "play/a/b.py", "a/b.py", "'~/play/a/b.py'"):
+        assert freetime.play_path(given) == "a/b.py"
+    seen = []
+    freetime.act({"action": "write", "path": "~/play/x.py", "text": "1"},
+                 call=lambda *w, **k: seen.append(w) or (0, b"wrote x.py", ""))
+    freetime.act({"action": "open", "what": "~/play/x.py"}, call=lambda *w, **k: seen.append(w))
+    freetime.act({"action": "open", "what": "firefox"}, call=lambda *w, **k: seen.append(w))
+    assert seen == [("write", "x.py"), ("open", "x.py"), ("open", "firefox")]
 
 
 def test_free_run_refuses_outward_commands():

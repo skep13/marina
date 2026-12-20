@@ -65,14 +65,41 @@ def call(*words, data=b"", timeout=60):
     raise VMError(f"her VM isn't answering ({last or 'no address worked'})")
 
 
+# X's own idle counter, through libXss, for a VM without xprintidle. It runs
+# through free-run's `run`, so it needs nothing installed as root.
+IDLE_SCRIPT = r"""python3 - <<'PY'
+import ctypes, ctypes.util
+class Info(ctypes.Structure):
+    _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int),
+                ("til_or_since", ctypes.c_ulong), ("idle", ctypes.c_ulong), ("mask", ctypes.c_ulong)]
+x = ctypes.cdll.LoadLibrary(ctypes.util.find_library("X11"))
+xss = ctypes.cdll.LoadLibrary(ctypes.util.find_library("Xss"))
+x.XOpenDisplay.restype = ctypes.c_void_p
+xss.XScreenSaverAllocInfo.restype = ctypes.POINTER(Info)
+d = x.XOpenDisplay(b":0")
+x.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+info = xss.XScreenSaverAllocInfo()
+xss.XScreenSaverQueryInfo(ctypes.c_void_p(d), x.XDefaultRootWindow(ctypes.c_void_p(d)), info)
+print(info.contents.idle)
+PY
+ss -tnH state established '( sport = :5900 or sport = :5901 )' | wc -l"""
+
+
+def _numbers(out):
+    return [int(w) for w in out.decode(errors="replace").split() if w.isdigit()]
+
+
 def idle():
-    """(seconds since the desktop was last used, VNC viewers)."""
+    """(seconds since the desktop was last used, VNC viewers). Raises VMError
+    when it can't tell, so a session is never started on a guess."""
     code, out, _ = call("idle", timeout=20)
-    try:
-        ms, viewers = out.decode().split()[:2]
-        return int(ms) / 1000.0, int(viewers)
-    except ValueError:
-        return 0.0, 0
+    got = _numbers(out) if code == 0 else []
+    if len(got) < 2:
+        code, out, _ = call("run", data=IDLE_SCRIPT.encode(), timeout=30)
+        got = _numbers(out)
+    if len(got) < 2:
+        raise VMError("couldn't tell how long her VM has been idle")
+    return got[0] / 1000.0, got[1]
 
 
 def look():

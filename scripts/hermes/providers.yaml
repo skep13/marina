@@ -11,13 +11,6 @@ providers:
       narwhal: {}
       qwen4: {context_length: 49152}
       qwen4-heretic: {context_length: 49152}
-  marina:
-    api: http://192.168.1.15:8765/v1
-    key_env: MARINA_BRIDGE_KEY
-    default_model: marina
-    models:
-      # Gemma on lab3 has her vision part loaded: send her images as they are.
-      marina: {supports_vision: true}
 model:
   provider: custom:lab3
   default: narwhal-qwen4

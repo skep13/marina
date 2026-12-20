@@ -423,6 +423,13 @@ const event = {preventDefault(){}};
   assert(!views[2].hidden);
   assert(!calls.filter(([name])=>name==='stream_chat').at(-1)[1].message.includes('staging'));
   assert(memory.get('marina.context.v1.guest').includes('Use the guest'));
+  // Gemma in guest mode still goes straight to her bridge, never through the guest Hermes.
+  await get('new').onclick();
+  get('models').value='gemma';
+  get('prompt').value='Hello from the guest side';
+  await get('composer').events.submit(event);
+  assert.equal(calls.filter(([name])=>name==='stream_her'||name==='stream_chat').at(-1)[0],'stream_her');
+  get('models').value='claude';
   get('memory').onclick();
   get('memory-clear').onclick();
   get('memory-form').onsubmit(event);

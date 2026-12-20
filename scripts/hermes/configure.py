@@ -69,9 +69,11 @@ def setup(home, generate_api_key=False):
         replacements["API_SERVER_KEY"] = api_key
 
     lab3 = Path.home() / ".annex/lab3-key"
+    # Hermes no longer gets Marina's bridge key: none of its models may talk to
+    # her or read her memory (docs/LIFE.md). Its marina-bridge-key file now
+    # holds a status-only key that opens /v1/homelab/status and nothing else.
     for key, file in {
         "LAB3_KEY": lab3,
-        "MARINA_BRIDGE_KEY": home / "marina-bridge-key",
     }.items():
         if env_key(definitions, key):
             continue
@@ -93,7 +95,12 @@ def setup(home, generate_api_key=False):
     if isinstance(current.get("model"), dict):
         current["model"].pop("base_url", None)
     merge(current, providers)
-    pattern = re.compile(r"^(?:export\s+)?(" + "|".join(replacements) + r")=.*\n?", re.M)
+    for retired in ("marina",):
+        (current.get("providers") or {}).pop(retired, None)
+    if (current.get("model") or {}).get("provider") in ("marina", "custom:marina"):
+        current["model"] = dict(providers.get("model") or {})
+    gone = ["MARINA_BRIDGE_KEY"]
+    pattern = re.compile(r"^(?:export\s+)?(" + "|".join([*replacements, *gone]) + r")=.*\n?", re.M)
     preserved = pattern.sub("", existing).rstrip()
     env = "\n".join(f"{key}={value}" for key, value in replacements.items())
     write(env_file, (preserved + "\n" if preserved else "") + env + "\n")
@@ -143,6 +150,8 @@ if __name__ == "__main__":
         if sys.stdout.isatty():
             parser.error("Credential export requires a pipe to Marina's Keychain installer.")
         _, values = dotenv(args.home.expanduser() / ".env")
+        # The voice (bridge) key comes from the installing account's own
+        # ~/.annex/marina-api-key; Hermes doesn't hold it any more.
         print(json.dumps({"hermes": env_key(values, "API_SERVER_KEY"),
                           "voice": env_key(values, "MARINA_BRIDGE_KEY")}))
     else:

@@ -26,7 +26,9 @@ PLAN_KEY = "life_plan"
 LAST_KEY = "life_last_session"
 PAUSE_KEY = "life_free_time_paused"
 ACTIVITIES = ("browsing", "writing", "coding", "drawing", "tinkering")
-SHOT_EDGE = 1280
+SHOT_EDGE = 1920        # her screen's own size: the coordinates she gives are the ones clicked
+TIDY = ("for app in mousepad thunar firefox; do pkill -u \"$USER\" -x $app; done; "
+        "pkill -u \"$USER\" -f xfce4-terminal; true")
 LOG_DAYS = 14
 
 _running = threading.Event()
@@ -178,6 +180,11 @@ about something, write, draw, make a small program or game in your play \
 folder (~/play), pick up something you left half-finished. It doesn't have \
 to be useful and you don't have to finish.
 
+Your hands: to make or change files (writing, code, a little web page), use \
+the "write" action and "run" to try things; that is far easier than an \
+editor's save dialogs. Use the screen for browsing, looking and opening what \
+you made (open a file in ~/play to see it).
+
 Rules that always hold, because nobody is watching:
 - Your work stays on this computer, in ~/play. You have no accounts: don't \
 sign in, sign up, post, comment, message anyone, buy or download installers.
@@ -193,10 +200,12 @@ Your last few diary entries:
 {diary}
 
 What do you feel like doing for the next {minutes} minutes or so? Reply with \
-ONLY JSON: {{"plan": "what you'll do, in a sentence", "why": "why you feel \
-like it", "activity": one of {activities}}}"""
+ONLY JSON: {{"plan": "what you'll do, starting with a verb, e.g. 'sketch an \
+outline for my anime retrospective'", "why": "why you feel like it", \
+"activity": one of {activities}}}"""
 
-STEP = """Your plan: {plan}
+STEP = """This is your own screen and your own free time: you are Marina, not \
+helping anyone. Your plan: {plan}
 Step {n} of at most {max}. What you've done so far:
 {log}
 
@@ -273,6 +282,16 @@ def _shot(png):
     return f"data:{mime};base64,{base64.b64encode(data).decode()}", scale
 
 
+def play_path(path):
+    """A path as free-run wants it: relative to ~/play. She writes them every
+    way ("~/play/x.py", "/home/marina-free/play/x.py", "play/x.py", "x.py")."""
+    path = str(path or "").strip().strip("'\"")
+    for prefix in ("/home/marina-free/play/", "~/play/", "$HOME/play/", "play/", "./"):
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+    return path or "untitled.txt"
+
+
 def act(action, scale=1.0, call=None):
     """Carry out one action on the VM. Returns a short result line for the log."""
     call = call or vm.call
@@ -298,6 +317,9 @@ def act(action, scale=1.0, call=None):
         return f"scrolled {action.get('direction', 'down')}"
     if kind == "open":
         what = str(action.get("what") or "firefox")[:300]
+        if not (what.lower() in ("firefox", "browser", "terminal", "files", "editor")
+                or what.startswith(("http://", "https://"))):
+            what = play_path(what)
         call("open", what)
         return f"opened {what}"
     if kind == "run":
@@ -305,15 +327,16 @@ def act(action, scale=1.0, call=None):
         text = (out.decode(errors="replace") + ("\n" + err if err else "")).strip()
         return f"ran it (exit {code}): {text[-600:] or '(no output)'}"
     if kind == "write":
-        code, out, err = call("write", str(action.get("path") or "untitled.txt"),
+        code, out, err = call("write", play_path(action.get("path")),
                               data=str(action.get("text") or "").encode())
         return (out.decode(errors="replace").strip() or err or f"exit {code}")[:200]
     return f"(nothing: unknown action {kind!r})"
 
 
 def _interrupted(since):
-    from process import call, idle
-    return call.active() or idle.status()["quiet_for_seconds"] < time.time() - since - 5
+    """They said something (or a call started) since the session began."""
+    from process import call
+    return call.active() or status.last_talk() > since
 
 
 def session(complete=None, machine=None, now=None):
@@ -334,6 +357,7 @@ def session(complete=None, machine=None, now=None):
 
     try:
         system = {"role": "system", "content": _her_prompt()}
+        machine.call("run", data=TIDY.encode(), timeout=30)   # her windows from last time
         _, play, _ = machine.call("ls", timeout=20)
         plan = parse_json(complete([system, {"role": "user", "content": PICK.format(
             when=datetime.fromtimestamp(began).strftime("%A %H:%M"),
@@ -357,6 +381,10 @@ def session(complete=None, machine=None, now=None):
                 break
             url, scale = _shot(machine.look())
             recent = "\n".join(f"- {s.get('did')}" for s in log[-8:] if s.get("did")) or "(nothing yet)"
+            tried = [s.get("did") for s in log[-3:] if s.get("did")]
+            if len(tried) == 3 and len(set(tried)) == 1:
+                recent += ("\n(That's the same thing three times and it isn't working. "
+                           "Do something different: press Escape, use write, or move on.)")
             reply = complete([system, {"role": "user", "content": [
                 {"type": "text", "text": STEP.format(plan=plan["plan"], n=n, max=steps,
                                                      log=recent, meta=machine.meta()[:200])},
@@ -381,8 +409,10 @@ def session(complete=None, machine=None, now=None):
             time.sleep(1.0)
 
         if interrupted:
+            first = plan["plan"].strip()
             entry = diary.add({"id": sid, "minutes": round((time.time() - began) / 60),
-                               "did": plan["plan"], "why": plan.get("why", ""),
+                               "did": "started to " + first[:1].lower() + first[1:],
+                               "why": plan.get("why", ""),
                                "how_it_went": "got interrupted when they messaged",
                                "next": "", "notes": notes, "interrupted": True, "made": []})
         else:
@@ -413,6 +443,10 @@ def session(complete=None, machine=None, now=None):
                           "how_it_went": f"it broke: {type(e).__name__}", "interrupted": True,
                           "notes": notes, "made": []})
     finally:
+        try:
+            machine.call("run", data=TIDY.encode(), timeout=30)
+        except Exception:
+            pass
         status.free_time_ended()
         _running.clear()
         _prune_logs()

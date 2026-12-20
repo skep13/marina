@@ -22,6 +22,7 @@ _lock = threading.Lock()
 _free = {"since": None, "activity": ""}
 _line = {"text": None, "at": None}
 _done = {"at": 0.0, "title": ""}
+_talk = {"at": 0.0}       # the last message either of them sent
 _cache = {"labs": [], "model": None, "at": 0.0}
 _started = False
 
@@ -53,6 +54,17 @@ def free_time_running():
         return _free["since"] is not None
 
 
+def talked(at=None):
+    """A message went either way: the bot shows them as chatting for a bit."""
+    with _lock:
+        _talk["at"] = time.time() if at is None else at
+
+
+def last_talk():
+    with _lock:
+        return _talk["at"]
+
+
 def said(text):
     """Her latest message to them, for `line`."""
     text = re.sub(r"\*[^*\n]+\*", " ", text if isinstance(text, str) else "")
@@ -63,6 +75,7 @@ def said(text):
         text = text[:89].rstrip() + "…"
     with _lock:
         _line.update(text=text, at=int(time.time()))
+        _talk["at"] = time.time()
 
 
 def job_finished(title=""):
@@ -172,8 +185,9 @@ def snapshot(now=None):
         line = dict(_line)
         done = dict(_done)
         cache = dict(_cache)
+        talk = _talk["at"]
     try:
-        chatting = call.active() or idle.status()["quiet_for_seconds"] < CHATTING_FOR
+        chatting = call.active() or now - talk < CHATTING_FOR
     except Exception:
         chatting = False
     night = idle.in_quiet_hours(datetime.fromtimestamp(now))

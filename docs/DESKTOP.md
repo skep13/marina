@@ -42,9 +42,11 @@ Run `scripts/hermes/configure.py` with the Hermes environment's Python as
 the macOS `agent` account. If that account cannot read this repo, stage a
 readable temporary directory containing `scripts/hermes/` and
 `server/process/home_assistant.py` together. The installer takes the existing
-lab3 key from `/Users/agent/.annex/lab3-key` and the Marina bridge key from
-`/Users/agent/.hermes/marina-bridge-key`, or uses existing entries in the
-Hermes `.env`. It backs up changed files, adds the home skill and merges
+lab3 key from `/Users/agent/.annex/lab3-key`, or uses an existing entry in the
+Hermes `.env`. Hermes doesn't get Marina's bridge key and has no `marina`
+provider: `/Users/agent/.hermes/marina-bridge-key` holds a status-only key
+(copied from `~/.annex/marina-status-key`) that opens `/v1/homelab/status` and
+nothing else (docs/LIFE.md, audit D). It backs up changed files, adds the home skill and merges
 Marina's persona into SOUL.md. Existing memory files are kept. Merge any
 private notes into those files on the host.
 

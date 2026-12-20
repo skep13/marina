@@ -30,5 +30,6 @@ def _her_life_stays_out_of_the_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(firewall, "_their_latest", lambda: "")
     showtell.forget_offers()
     status.free_time_ended()
+    status.talked(0.0)
     yield
 

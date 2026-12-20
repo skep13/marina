@@ -488,10 +488,12 @@ def _life_saw(messages):
     told to show them is now shown."""
     said = [m.get("content") for m in messages if m.get("role") == "assistant"
             and isinstance(m.get("content"), str) and m.get("content").strip()]
-    if not said:
-        return
     try:
         from process.life import showtell, status
+        if any(m.get("role") == "user" for m in messages):
+            status.talked()
+        if not said:
+            return
         status.said(said[-1])
         showtell.delivered()
     except Exception as e:

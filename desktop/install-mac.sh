@@ -160,7 +160,11 @@ if [[ "${1:-}" != --app-only ]]; then
     fi
   }
   copy_key_if_missing "$HOME/.annex/lab3-key" "$agent_home/.annex/lab3-key"
-  copy_key_if_missing "$HOME/.annex/marina-api-key" "$hermes_home/marina-bridge-key"
+  # Hermes gets the status-only key, never Marina's own bridge key (docs/LIFE.md).
+  if [[ -s "$HOME/.annex/marina-status-key" ]]; then
+    sudo /usr/bin/install -d -o agent -g "$agent_group" -m 700 "$hermes_home"
+    sudo /usr/bin/install -o agent -g "$agent_group" -m 600 "$HOME/.annex/marina-status-key" "$hermes_home/marina-bridge-key"
+  fi
 
   as_agent "$hermes_python" "$stage/hermes/configure.py" --generate-api-key
   if [[ -n "$home_token" ]]; then
@@ -205,8 +209,17 @@ if ! sudo /bin/mv "$install_stage/Marina.app" "$app"; then
 fi
 
 executable="$app/Contents/MacOS/marina-desktop"
+with_voice_key() {
+  /usr/bin/python3 -c 'import json, sys
+keys = json.load(sys.stdin)
+try:
+    keys["voice"] = keys.get("voice") or open(sys.argv[1]).read().strip()
+except OSError:
+    pass
+print(json.dumps(keys))' "$HOME/.annex/marina-api-key"
+}
 if ! as_agent "$hermes_python" -I "$stage/hermes/configure.py" --export-desktop-keys \
-      | "$executable" --install-keychain ||
+      | with_voice_key | "$executable" --install-keychain ||
    ! "$executable" --verify-keychain; then
   # Keep the existing Dock target usable if the login Keychain is locked.
   sudo /bin/mv "$app" "$install_stage/Marina.app"

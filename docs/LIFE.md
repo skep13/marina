@@ -325,10 +325,9 @@ won't restate it here. These are the points where it meets this design:
 
 ## Build status (2026-12-20)
 
-**Built and tested** (`server/tests/test_life.py`, 28 tests; whole suite 340
-passed). The only failures are 2 in `test_workspace_jobs.py`, which were
-already failing before this work: its fake announce callback doesn't take
-`speaker=`.
+**Built, tested and live on lab3.** `server/tests/test_life.py` has 33 tests.
+The only failures in the whole suite are 2 in `test_workspace_jobs.py`, which
+were already failing: its fake announce callback doesn't take `speaker=`.
 
 - `server/process/life/`: `status`, `showtell`, `asks`, `diary`, `growth`,
   `firewall`, `vm`, `freetime`, `projects`, plus the chat tools `my_projects`,
@@ -338,34 +337,67 @@ already failing before this work: its fake announce callback doesn't take
 - Growth memories in `memory/store.py`, shown in her prompt.
 - Show-and-tell and asks notes in `turn_notes`. Her real diary is used before
   the storyline threads in idle openers and the rhythm "busy" note.
-- Separation fixes:
-  - **A** (desktop shared memory) and **B** (switching models in her chats)
-    are fixed, with desktop tests.
-  - **F** (briefs) is covered by the firewall on `hermes_task`,
-    `schedule_job` and projects.
-  - **G** (model switch and routes) is fixed in `backend.set_model` and
-    `llm.routes`.
-  - **E**, the bridge part: `bridge.trust_loopback: false` makes `/memory*`,
-    `/shared/*` and `/life/*` need a token even from loopback.
-- `scripts/life/free-run` (the only thing free time can run on the VM) and
-  `scripts/life/setup-marina-free.sh`.
-- Config: `life:` and `bot:` sections in `config/character_config.example.yaml`.
-  `life.free_time.enabled` and `life.projects.enabled` stay off until set up.
 
-**Still open**
+**Deployed (ct110, 2026-12-20).** Backups: `/opt/marina/server.bak-before-life-20261220.tgz`
+and `character_config.yaml.bak-before-life-20261220`. The live tree is an older
+branch, so changed files were merged onto it rather than copied over.
 
-- **C and D need one decision.** In guest (VM) mode, the desktop app sends
-  Gemma chats through Hermes using its `marina` provider and the bridge's
-  `/v1` key. That provider and key are also how a Qwen4 run could ask Marina
-  about you. Taking them out of Hermes closes both leaks, but Gemma chats in
-  guest mode would then need to go to the bridge directly.
-- **E, the infrastructure part.** Hermes keeps root SSH to lab3, which can
-  read memory.json in ct110. The fix (a health-only SSH key for Hermes, and
-  her data folder readable only by the bridge user) is a change to lab3, so it
-  waits for the deploy OK.
-- **H.** The Narwhal Mac tool runner isn't in this repo (Narwhal is retired),
-  so its path deny list has to be added wherever that app lives, if it still
-  runs.
-- `free-run` hasn't run on the real VM yet, and no real free-time session has
-  happened. Both wait for the VM setup OK.
+- Config: `life.enabled`, `life.bot_answers`, `life.free_time.enabled`
+  (`vm_host` `marina-free@192.168.1.77`, since ct110 has no mDNS) and
+  `life.projects.enabled` (`run_at` 01:30) are on. `bot.key` is set; the Mac
+  copy is `~/.marina/desk-bot-key`. `bridge.status_key` is set; the Mac copy is
+  `~/.annex/marina-status-key`.
+- The bridge's VM key is `/var/lib/marina/life/desk-key`
+  (`marina-bridge-free-time@ct110`).
 
+**VM (marina-desk).** `setup-marina-free.sh` ran: user `marina-free`,
+`free-run` as its forced command, nft table `marina_free` (kept by
+`marina-free-nft.service`), and an X grant at login. `marina`'s passwordless
+sudo was removed (backup `/root/90-cloud-init-users.bak-before-life`).
+**Root on the VM now needs a password that hasn't been set**, and the guest
+agent can't help because it's SELinux-confined. Set one from the Proxmox console
+(`lab2` → VM 103 → Console, log in as root or use rescue mode), or put a sudo
+line back. `xprintidle` isn't installed (no root for dnf), so `vm.idle()` uses a
+libXss fallback through `free-run run`.
+
+**Free time on the real VM.** Four test sessions ran. What they showed, and the fixes:
+
+- She got stuck clicking an editor's Save dialog. The prompt now tells her to use
+  `write` and `run`, and a note is added when the same step repeats three times.
+- Screenshots were scaled to 1280 wide, so her clicks landed in the wrong
+  place. They are now full size (1920).
+- She wrote paths as `~/play/x.py`, which `free-run` read as `play/~/play/x.py`.
+  `freetime.play_path` now normalises them.
+- Windows left over from the last session are closed before and after each
+  session, only her own (`pkill -u marina-free`).
+- The fourth session worked. She wrote `~/play/pattern_gen.py`, ran it, wrote a
+  diary entry, made a show-and-tell item and learned two growth memories. The
+  growth memories and diaries from the first three tests were removed (backup
+  `memory.json.bak-before-life-cleanup`).
+
+**Separation audit.**
+
+- **A, B, F, G:** fixed, as described above.
+- **C:** in guest (VM) mode the desktop app now sends Gemma chats straight to
+  her bridge, the same as in normal mode, never through the guest's Hermes.
+  `desktop/tests/chat.cjs` checks this.
+- **D:** Hermes has no `marina` provider and no `MARINA_BRIDGE_KEY`
+  (`configure.py` removes both). Its `marina-bridge-key` is the status-only key.
+  The bridge refuses that key on every route except `/v1/homelab/status` (403,
+  checked live). **This takes effect on the Mac when `bash desktop/install-mac.sh`
+  is run** (it needs an administrator password). Until then Hermes's old copy of
+  the bridge key still works.
+- **E:** `bridge.trust_loopback: false` is available. Hermes's root key on all
+  five cluster nodes now has a forced command, `/usr/local/sbin/hermes-ssh-guard`
+  (`scripts/life/hermes-ssh-guard`). The guard refuses `pct exec/enter/push/pull 110`,
+  guest exec into VM 103, her disks, backups and data paths, `nsenter`, and
+  interactive shells, and logs each refusal (`journalctl -t hermes-ssh-guard`).
+  This was checked live: Hermes ran `pct status 110` and it worked, then
+  `pct exec 110 -- ls /var/lib/marina` and it was refused. Root can get around a
+  command filter, so this stops honest mistakes and makes attempts visible. It
+  isn't a sandbox. Backup: `/root/authorized_keys.bak-before-hermes-guard-20261220`
+  on lab3. Hermes's key is also in `marina@marina-desk` for the shared desktop
+  (`desk.py`). `marina-free`'s home is mode 700, so that key can't read her
+  free-time files.
+- **H:** the Narwhal Mac tool runner isn't in this repo (Narwhal is retired), so
+  its path deny list belongs wherever that app lives, if it still runs.
