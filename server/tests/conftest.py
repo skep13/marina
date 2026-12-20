@@ -16,3 +16,19 @@ def _her_state_stays_out_of_the_repo(tmp_path, monkeypatch):
     state.forget()
     yield
     state.forget()
+
+
+@pytest.fixture(autouse=True)
+def _her_life_stays_out_of_the_repo(tmp_path, monkeypatch):
+    """Her diary, queues and projects (process.life) and her memory file go
+    to a temporary folder, so a test never reads or writes the real ones
+    (the brief checker reads her memory on every Hermes call)."""
+    from process.life import files, firewall, showtell, status
+    from process.memory import store
+    monkeypatch.setattr(files, "folder", lambda: tmp_path / "life")
+    monkeypatch.setattr(store, "MEMORY_FILE", tmp_path / "memory.json")
+    monkeypatch.setattr(firewall, "_their_latest", lambda: "")
+    showtell.forget_offers()
+    status.free_time_ended()
+    yield
+

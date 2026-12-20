@@ -41,6 +41,18 @@ MODELS = {
 }
 
 on_news = None      # set by the tool registry: announce(text, speaker=...)
+# Told when a run or a scheduled job ends: listener(name, ok, said). The desk
+# bot's status and the nightly projects listen (process.life); they are
+# handed what Hermes said, and nothing goes the other way.
+job_listeners = []
+
+
+def _ended(name, ok, said=""):
+    for listener in list(job_listeners):
+        try:
+            listener(name, ok, said)
+        except Exception as e:
+            print(f"[hermes] listener: {type(e).__name__}: {e}", flush=True)
 
 
 def _key_path():
@@ -102,6 +114,13 @@ def _every(minutes):
     return 0 if minutes <= 0 else max(5.0, min(120.0, minutes))
 
 
+def _guard(text):
+    """Her personal memory never goes to Hermes: None, or why it can't go.
+    (process.life.firewall reads her memory to compare; this module never does.)"""
+    from process.life import firewall
+    return firewall.check(text)
+
+
 BRIEF = ("\n\nWork in /Users/Shared/agent-work unless the task names another folder. "
          "Check your work runs (tests, or running it). Don't push or deploy anything "
          "unless the task says to. Finish with a few plain sentences: what you did, how "
@@ -115,6 +134,9 @@ def hermes_task(task, name="", model="", update_every_minutes=0):
         return "Give Hermes the whole task: what to do, where, and how to check it."
     if not available():
         return "Hermes isn't set up for me yet (no API key on this side)."
+    refused = _guard(task)
+    if refused:
+        return refused
     from process.llm_funcs import llm_scr
     body = {"input": task + BRIEF}
     choice = (model or "").strip().lower()
@@ -239,6 +261,7 @@ def check_runs():
             r["done"] = True
             changed = True
             print(f"[hermes] run {r['id']} {status}", flush=True)
+            _ended(r["name"], status == "completed", str(st.get("output") or ""))
             _tell(r, f"The task you gave Hermes on the Mac has {status}: {r['name']}. It "
                      f"took about {took} minute{'s' if took != 1 else ''}. What Hermes "
                      f"said at the end:\n{str(st.get('output') or '(nothing)')[-1500:]}\n"
@@ -338,6 +361,9 @@ def schedule_job(name, when, task):
         return "A job needs a short name, when to run, and the whole task."
     if not available():
         return "Hermes isn't set up for me yet (no API key on this side)."
+    refused = _guard(f"{name}\n{task}")
+    if refused:
+        return refused
     try:
         out = _call("POST", "/api/jobs", {"name": name[:200], "schedule": when[:120],
                                           "prompt": (task + JOB_BRIEF)[:5000], "deliver": "local"})
@@ -472,6 +498,28 @@ def _job_result(name):
     return ""
 
 
+def job_tool_calls(name):
+    """Every tool call (name and arguments, as text) in the newest run of the
+    job called `name`, for checking what it really did."""
+    try:
+        out = _call("GET", "/api/sessions?source=cron&limit=50", timeout=20)
+        chats = (out.get("data") or out.get("sessions") or []) if isinstance(out, dict) else out
+        mine = [c for c in chats if isinstance(c, dict) and str(c.get("title") or "").startswith(f"{name} · ")]
+        if not mine:
+            return []
+        newest = max(mine, key=lambda c: c.get("started_at") or 0)
+        got = _call("GET", f"/api/sessions/{newest['id']}/messages?inline_images=false", timeout=20)
+    except (urllib.error.URLError, OSError, ValueError):
+        return []
+    items = (got.get("data") or got.get("messages") or []) if isinstance(got, dict) else got
+    calls = []
+    for m in items or []:
+        for call in (m.get("tool_calls") or []) if isinstance(m, dict) else []:
+            fn = (call or {}).get("function") or {}
+            calls.append(f"{fn.get('name', '')} {fn.get('arguments', '')}")
+    return calls
+
+
 def check_jobs(send=None):
     """Push each job run that finished since the last look. Returns how many."""
     from process import push, state
@@ -498,6 +546,7 @@ def check_jobs(send=None):
         text = (said or ("It ran." if ok else "It failed.")).strip()[-1500:]
         if nxt:
             text += f"\n\nNext run: {nxt}."
+        _ended(name, ok, said)
         send(text, title=f"{'Done' if ok else 'Failed'}: {name}"[:120],
              tags=["white_check_mark"] if ok else ["warning"], priority=None if ok else 4)
         told += 1
@@ -522,7 +571,9 @@ SPECS = [
                        "build or finish something in a project), research, writing, sorting "
                        "files. It works on its own in the background and you're told when "
                        "it's done. Write the task in full; Hermes only knows what you tell "
-                       "it. If they want to be kept posted, set update_every_minutes.",
+                       "it. If they want to be kept posted, set update_every_minutes. Hermes is "
+                       "not you and never gets your memories: put in only the task itself, "
+                       "nothing personal about them or you beyond what they asked.",
         "parameters": {"type": "object", "properties": {
             "task": {"type": "string", "description": "What to do, where, and how to check it."},
             "name": {"type": "string", "description": "A few words for it, e.g. 'fix the login tests'."},
@@ -553,7 +604,7 @@ SPECS = [
                 "like '2026-12-24 09:00' (once, UK time)."},
             "task": {"type": "string", "description":
                 "The whole task: what to do, where, and what to report. It runs later "
-                "with no memory of this chat."}},
+                "with no memory of this chat, and gets nothing personal from you."}},
             "required": ["name", "when", "task"]}}),
     ("scheduled_jobs", scheduled_jobs, {
         "description": "List the scheduled jobs: name, id, when, next and last run.",

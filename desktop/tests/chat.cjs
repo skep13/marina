@@ -206,6 +206,8 @@ const event = {preventDefault(){}};
   await sendText('Todo: Review the layout');
   await get('new').onclick();
   for (const choice of get('models').children) {
+    // A chat with Marina stays with her, so each other model gets its own chat.
+    if (choice.value !== 'gemma') await get('new').onclick();
     get('models').value = choice.value;
     const request = await sendText('What remains?');
     if (choice.value === 'gemma') {
@@ -221,6 +223,24 @@ const event = {preventDefault(){}};
     assert(request.message.includes('Review the layout'));
     assert.equal(context.fromHistory(request.message).text, 'What remains?');
     assert.equal(context.fromHistory([{text:request.message}]).text, 'What remains?');
+  }
+  {
+    // Her chats never reach another model: nothing said with Marina goes into
+    // the shared memory every Hermes model gets, and her chat can't be switched
+    // to another model (docs/LIFE.md, separation audit A and B).
+    await get('new').onclick();
+    get('models').value = 'gemma';
+    await sendText('Remember that my sister is called Nadia');
+    const shared = memory.get('marina.context.v1.mac') || '';
+    assert(!shared.includes('Nadia'), 'a turn with Marina leaked into shared memory');
+    const before = calls.length;
+    get('models').value = 'qwen4';
+    get('models').onchange();
+    assert.equal(get('models').value, 'gemma', 'her chat switched to another model');
+    get('models').value = 'qwen4';
+    get('prompt').value = 'Summarise this chat';
+    await get('composer').events.submit(event);
+    assert(!calls.slice(before).some(([name]) => name === 'stream_chat'), 'her chat was sent to Hermes');
   }
   {
     // Retry in a Hermes chat: a new session (a branch) carrying the turns before it.
@@ -266,6 +286,7 @@ const event = {preventDefault(){}};
     assert.equal(JSON.stringify(herRetry.history.map((t)=>t.content)), '["One","Updated"]');
     assert.equal(get('messages').children.length, 4);
   }
+  await get('new').onclick();
   get('models').value = 'claude';
   await sendText('Wake handling updated');
   get('models').value = 'chat_gpt';
@@ -277,7 +298,7 @@ const event = {preventDefault(){}};
   const carried = context.withContext('Continue');
   assert(carried.includes('Wake handling updated') && carried.includes('Desktop sign-in updated'));
   assert(carried.includes('9452b3a') && carried.includes('desktop/connect-vm.sh'));
-  assert(!context.contextState().recent.includes('Wake handling updated'));
+  assert(!context.contextState().recent.includes('Follow-up'), 'her turns went into shared memory');
   get('memory').onclick();
   assert(get('memory-claude').value.includes('Wake handling updated'));
   assert(get('memory-chat_gpt').value.includes('Desktop sign-in updated'));
@@ -395,6 +416,7 @@ const event = {preventDefault(){}};
   await get('settings-form').onsubmit({...event,submitter:new Element()});
   assert.equal(calls.at(-1)[1].guest,true);
   assert.equal(sent.guest,false);
+  get('models').value='claude';   // her turns never go into shared memory
   get('prompt').value='Use the guest';
   await get('composer').events.submit(event);
   assert.equal(calls.filter(([name])=>name==='stream_chat').at(-1)[1].guest,true);

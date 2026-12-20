@@ -1629,21 +1629,44 @@ _LOCAL_CLIENTS = {"127.0.0.1", "::1", "localhost", "testclient"}
 # A proxy that serves her own app to other devices (the box's phone page)
 # sends this, and gets what this machine gets.
 WEB_TOKEN = str((config.get("web") or {}).get("token") or "").strip()
+TRUST_LOOPBACK = bool((config.get("bridge") or {}).get("trust_loopback", True))
+
+
+def _bot_key():
+    from process.life import status as life_status
+    return life_status.bot_key()
 
 
 @app.middleware("http")
 async def shared_guard(request, call_next):
     """From the network, only /shared/ (other bridges) and /v1/ (chat front
-    ends), each with its own token. Everything else is for this machine."""
+    ends), each with its own token. Everything else is for this machine.
+
+    The desk bot's /v1/bot/ routes take only the bot key, from anywhere,
+    loopback included, and that key opens nothing else. With
+    `bridge.trust_loopback: false`, her memory and the shared routes want a
+    token even from this machine, so another program on it (or one coming in
+    through an SSH tunnel, which looks local) can't read them."""
+    path = request.url.path
+    sent = request.headers.get("authorization", "").encode()
+
+    def has(token):
+        return bool(token) and hmac.compare_digest(sent, f"Bearer {token}".encode())
+
+    if path.startswith("/v1/bot/"):
+        from process.life import status as life_status
+        if not has(life_status.bot_key()):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return await call_next(request)
+    if has(_bot_key()) and not path.startswith("/v1/bot/"):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
+    client = request.client.host if request.client else ""
+    if (not TRUST_LOOPBACK and client in _LOCAL_CLIENTS
+            and path.startswith(("/memory", "/shared/", "/life/"))
+            and not (has(WEB_TOKEN) or has(shared.SERVE_TOKEN))):
+        return JSONResponse({"error": "forbidden"}, status_code=403)
     if shared.SERVE_TOKEN or openai_api.enabled() or WEB_TOKEN:
-        client = request.client.host if request.client else ""
         if client not in _LOCAL_CLIENTS:
-            sent = request.headers.get("authorization", "").encode()
-            path = request.url.path
-
-            def has(token):
-                return bool(token) and hmac.compare_digest(sent, f"Bearer {token}".encode())
-
             ok = (has(WEB_TOKEN)
                   or (path.startswith("/shared/") and has(shared.SERVE_TOKEN))
                   or (path.startswith(("/v1/", "/ollama/")) and openai_api.enabled()
@@ -1659,10 +1682,56 @@ async def shared_guard(request, call_next):
     return response
 
 
+# ---- her life between conversations (docs/LIFE.md) --------------------------------
+
+class BotAnswerIn(BaseModel):
+    id: str
+    ok: bool
+
+
+@app.get("/v1/bot/status")
+def bot_status():
+    """For her desk bot; the shape is the desk bot's contract (docs/LIFE.md §7)."""
+    from process.life import status as life_status
+    return life_status.snapshot()
+
+
+@app.post("/v1/bot/answer")
+def bot_answer(body: BotAnswerIn):
+    """The desk bot's approve / stop buttons on a waiting ask."""
+    if not cfg.setting("life", "bot_answers", True):
+        return JSONResponse({"error": "answers from the bot are turned off"}, status_code=403)
+    from process.life import asks
+    if not asks.answer(body.id, body.ok):
+        return JSONResponse({"error": "not waiting"}, status_code=404)
+    print(f"[life] the desk bot said {'yes' if body.ok else 'no'} to ask {body.id}", flush=True)
+    return {"ok": True}
+
+
+@app.post("/v1/bot/seen")
+def bot_seen():
+    from process.life import status as life_status
+    life_status.seen()
+    return {"ok": True}
+
+
+@app.get("/life/showtell")
+def life_showtell():
+    from process.life import showtell
+    return {"items": showtell.everything()}
+
+
+@app.get("/life/projects")
+def life_projects():
+    from process.life import asks, projects
+    return {**projects.everything(), "asks": asks.everything()}
+
+
 class SharedFactIn(BaseModel):
     text: str
     source: str = "auto"
     due: str | None = None
+    kind: str | None = None
 
 
 class SharedTurnIn(BaseModel):
@@ -1676,7 +1745,7 @@ def shared_memory():
 
 @app.post("/shared/memory")
 def shared_memory_add(body: SharedFactIn):
-    fact = memory.local_add(body.text, source=body.source, due=body.due)
+    fact = memory.local_add(body.text, source=body.source, due=body.due, kind=body.kind)
     if fact:
         print(f"[memory] +{fact['text']} (from another bridge)", flush=True)
     return {"fact": fact}
@@ -2080,6 +2149,11 @@ if __name__ == "__main__":
                    synthesize=synthesize)
 
     push.router = _route_push
+
+    from process.life import freetime as life_free, projects as life_projects, status as life_status
+    life_status.start()
+    life_free.start()
+    life_projects.start()
     threading.Thread(target=_room_loop, daemon=True, name="room").start()
 
     if push.enabled():

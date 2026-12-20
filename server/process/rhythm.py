@@ -37,11 +37,23 @@ def note(their_message="", now=None, roll=None):
     busy = ""
     rate = float(setting("rhythm", "busy_rate", 0.08))
     if not how and their_message and (roll if roll is not None else random.random()) < rate:
+        from process.life import diary
         from process.memory import persona
-        thread = persona.current_thread(now.date())
+        thread = diary.today_thread(now) or persona.current_thread(now.date())
         busy = ("You were in the middle of something of your own when this came in"
                 + (f" ({thread[0].lower() + thread[1:].rstrip('.')})" if thread else "")
                 + ". You can say you were half distracted or just got back to them, "
                   "in a word or two, then answer properly.")
     text = " ".join(p for p in (how, busy) if p)
     return f"\n\n(Note to you, not from them: {text})" if text else ""
+
+
+def part_name(hour):
+    """early | day | late | night, by the same hours as PARTS (for the desk bot)."""
+    if 5 <= hour < 10:
+        return "early"
+    if hour >= 23:
+        return "late"
+    if hour < 5:
+        return "night"
+    return "day"

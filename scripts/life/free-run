@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""The only thing Marina's free time can run on her VM (marina-desk).
+
+sshd runs this as the ForceCommand for the `marina-free` user (see
+setup-marina-free.sh), so whatever the bridge sends, only these verbs
+happen. Installed root-owned at /usr/local/bin/free-run, where marina-free
+can't change it. Text and file contents come on stdin.
+
+  idle                    ms since the desktop was last used, and VNC viewers
+  look                    PNG screenshot on stdout
+  meta                    mouse, screen size, focused window
+  click X Y [right|double] / move X Y / scroll up|down [N]
+  key NAME [NAME ...]     xdotool key names
+  type                    types stdin into the focused window
+  open WHAT               firefox | terminal | files | editor | an http(s) URL | a path in ~/play
+  run                     runs stdin with bash in ~/play, 60 s, as marina-free
+  write PATH              writes stdin to ~/play/PATH
+  ls                      what's in ~/play
+  note MESSAGE            a desktop notification
+
+The OS does the real fencing: marina-free can only write its own home, has
+no sudo, no accounts, and its traffic is limited to web browsing (iptables
+owner match). The command check in `run` is a second fence, not the first.
+"""
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+HOME = Path.home()
+PLAY = HOME / "play"
+ENV = {**os.environ, "DISPLAY": ":0", "XAUTHORITY": str(HOME / ".Xauthority")}
+DENY = re.compile(
+    r"\b(sudo|su|pkexec|ssh|scp|sftp|rsync|nc|ncat|telnet|ftp|mail|sendmail|mutt|"
+    r"dnf|rpm|flatpak\s+install|systemctl|crontab|chmod\s+[0-7]*s|chown|mount|"
+    r"shutdown|reboot|passwd|useradd|iptables|nft)\b"
+    r"|\bgit\s+(push|remote\s+add|remote\s+set-url|send-email)\b"
+    r"|\b(curl|wget)\b[^|;&]*(\s-X\s*(POST|PUT|DELETE|PATCH)|\s--data|\s-d\s|\s-F\s|--upload|\s-T\s|--post)"
+    r"|\brm\s+(-\w+\s+)*(/|~(?!/play)|\.\.)", re.I)
+KEY = re.compile(r"^[A-Za-z0-9_+\-]{1,40}$")
+
+
+def x(*args, data=None, timeout=30):
+    return subprocess.run(list(args), input=data, env=ENV, capture_output=True, timeout=timeout)
+
+
+def inside_play(rel):
+    path = (PLAY / rel).resolve()
+    if path != PLAY.resolve() and PLAY.resolve() not in path.parents:
+        sys.exit("refused: outside ~/play")
+    return path
+
+
+def main():
+    words = shlex.split(os.environ.get("SSH_ORIGINAL_COMMAND", "") or " ".join(sys.argv[1:]))
+    if not words:
+        sys.exit("no verb")
+    verb, args = words[0], words[1:]
+    PLAY.mkdir(exist_ok=True)
+    if verb == "idle":
+        out = x("xprintidle").stdout.decode().strip() or "0"
+        viewers = subprocess.run("ss -tnH state established '( sport = :5900 or sport = :5901 )' | wc -l",
+                                 shell=True, capture_output=True).stdout.decode().strip() or "0"
+        print(out, viewers)
+    elif verb == "look":
+        sys.stdout.buffer.write(x("maim", "-u", "/dev/stdout", timeout=40).stdout)
+    elif verb == "meta":
+        mouse = x("xdotool", "getmouselocation", "--shell").stdout.decode()
+        size = subprocess.run("xrandr | awk '/\\*/{print $1; exit}'", shell=True, env=ENV,
+                              capture_output=True).stdout.decode().strip()
+        title = x("xdotool", "getactivewindow", "getwindowname").stdout.decode().strip()
+        print(mouse.strip().replace("\n", " "), f"SIZE={size}", f"TITLE={title}")
+    elif verb in ("click", "move"):
+        px, py = int(args[0]), int(args[1])
+        cmd = ["xdotool", "mousemove", "--sync", str(px), str(py)]
+        if verb == "click":
+            how = args[2] if len(args) > 2 else ""
+            cmd += ["click"] + (["--repeat", "2", "--delay", "120"] if how == "double" else []) \
+                + ["3" if how == "right" else "1"]
+        x(*cmd)
+    elif verb == "scroll":
+        n = max(1, min(15, int(args[1]) if len(args) > 1 else 3))
+        x("xdotool", "click", "--repeat", str(n), "--delay", "40", "4" if args[0] == "up" else "5")
+    elif verb == "key":
+        keys = [k for k in args if KEY.match(k)][:8]
+        if keys:
+            x("xdotool", "key", "--delay", "60", *keys)
+    elif verb == "type":
+        x("xdotool", "type", "--delay", "12", "--file", "-", data=sys.stdin.buffer.read()[:4000])
+    elif verb == "open":
+        what = " ".join(args)
+        apps = {"firefox": ["firefox"], "browser": ["firefox"], "terminal": ["xfce4-terminal"],
+                "files": ["thunar", str(PLAY)], "editor": ["mousepad"]}
+        if what.lower() in apps:
+            cmd = apps[what.lower()]
+        elif re.match(r"^https?://", what):
+            cmd = ["firefox", what]
+        else:
+            cmd = ["xdg-open", str(inside_play(what.removeprefix("~/play/")))]
+        subprocess.Popen(cmd, env=ENV, cwd=PLAY, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    elif verb == "run":
+        script = sys.stdin.read()[:4000]
+        if DENY.search(script):
+            sys.exit("refused: that command reaches outside your sandbox; file an ask instead")
+        r = subprocess.run(["bash", "-c", script], cwd=PLAY, env=ENV, capture_output=True,
+                           timeout=60)
+        sys.stdout.write(r.stdout.decode(errors="replace")[-4000:])
+        sys.stdout.write(r.stderr.decode(errors="replace")[-1500:])
+        sys.exit(r.returncode)
+    elif verb == "write":
+        path = inside_play(args[0])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(sys.stdin.buffer.read()[:200_000])
+        print(f"wrote {path.relative_to(PLAY)}")
+    elif verb == "ls":
+        for p in sorted(PLAY.rglob("*")):
+            rel = p.relative_to(PLAY)
+            if len(rel.parts) <= 2 and not any(part.startswith(".") for part in rel.parts):
+                print(f"{rel}{'/' if p.is_dir() else ''}")
+    elif verb == "note":
+        x("notify-send", "-a", "Marina", "Marina", " ".join(args)[:200])
+    else:
+        sys.exit(f"unknown verb {verb}")
+
+
+if __name__ == "__main__":
+    main()

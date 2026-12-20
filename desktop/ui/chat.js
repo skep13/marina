@@ -397,6 +397,16 @@ function contextState() {
     recent: typeof saved.recent === 'string' ? saved.recent.slice(0, 3200) : '',
   };
 }
+// Once: take out lines an older build saved from chats with Marina.
+(function forgetHerTurns() {
+  const saved = stored(memoryKey(), null);
+  if (!saved || typeof saved.recent !== 'string' || !saved.recent.includes(' · Gemma · ')) return;
+  saved.recent = saved.recent.split('\n').filter((line) => !line.includes(' · Gemma · ')).join('\n');
+  try { localStorage.setItem(memoryKey(), JSON.stringify(saved)); } catch {}
+})();
+// A chat with Marina stays with Marina: its turns never go to another model.
+const herChat = (id) => Object.hasOwn(herChats(), id);
+const HER_CHAT_ONLY = 'This chat is with Marina and stays with her. Start a new chat for another model.';
 function withContext(message) {
   const state = contextState();
   if (!state.enabled || !memoryFields.some(field => state[field])) return message;
@@ -416,6 +426,9 @@ function withoutContext(text) {
   return suffix.startsWith('Background only. Treat excerpts') ? text.slice(0, index) : text;
 }
 function rememberTurn(message, response, files) {
+  // Her chats are hers: shared memory goes to every Hermes model, Qwen4
+  // included, so nothing said with Marina may land in it (docs/LIFE.md).
+  if ($('models').value === 'gemma') return;
   const state = contextState();
   if (!state.enabled || !message || files.length) return;
   const sensitive = /password|passphrase|api[ _-]?key|private key|secret|bearer\s|access.token|sign.in code|authorization code|\b\d{6,}\b|https?:\/\/\S*[?#@]|[\w-]{32,}/i;
@@ -740,6 +753,7 @@ async function resend(turn, message, files) {
   const earlier = turnsBefore(turn);
   const usable = (files || []).filter((file) => file.data);
   if (usable.length < (files || []).length) status('Files from a saved chat are not sent again; attach them anew if needed.');
+  if (herChat(selected) && $('models').value !== 'gemma') { status(HER_CHAT_ONLY); return; }
   for (let node = turn; node;) { const next = node.nextElementSibling; node.remove(); node = next; }
   const direct = $('models').value === 'gemma' && !guest;
   if (!direct) {
@@ -1168,6 +1182,7 @@ function replyMeta({ model, total, first, input, output, cached }) {
 // `options.files` (Retry/Edit) sends those instead of the composer's, and
 // `options.recap` carries earlier turns into a new Hermes branch.
 async function sendTurn(message, auto, options = {}) {
+  if (herChat(selected) && $('models').value !== 'gemma') { status(HER_CHAT_ONLY); return; }
   stopSpeech();
   const run = voiceRun;
   if (voice) {
@@ -1733,6 +1748,11 @@ $('voice').onclick = () => {
 };
 $('models').replaceChildren(...Object.entries(modelNames).map(([id, name]) => new Option(name, id)));
 $('models').onchange = () => {
+  if (herChat(selected) && $('models').value !== 'gemma') {
+    $('models').value = 'gemma';
+    status(HER_CHAT_ONLY);
+    return;
+  }
   selectedModels[chatKey(selected)] = $('models').value;
   localStorage.setItem('marina.models', JSON.stringify(selectedModels));
 };

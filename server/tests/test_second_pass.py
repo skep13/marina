@@ -65,6 +65,7 @@ def test_only_the_most_important_notes_ride_along(monkeypatch):
     monkeypatch.setattr(llm_scr.lore, "note", said("lore"))
     monkeypatch.setattr(llm_scr.gap, "note", said("gap"))
     monkeypatch.setattr(llm_scr.recall, "note", said("recall"))
+    monkeypatch.setattr(llm_scr.rhythm, "note", lambda *a, **k: "")   # random "busy" note
     monkeypatch.setattr(llm_scr.fresh, "steer", said("steer"))
     monkeypatch.setattr(llm_scr.fresh, "note", said("fresh"))
     monkeypatch.setattr(llm_scr.persona, "as_prompt_block", said("life"))

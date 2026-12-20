@@ -482,6 +482,34 @@ rhythm:
   enabled: true
   busy_rate: 0.08
 
+# Her life between conversations (docs/LIFE.md). Free time and projects stay
+# off until her VM user and the nightly Hermes job are set up.
+life:
+  enabled: true
+  bot_answers: true          # the desk bot's approve / stop buttons count as a yes
+  free_time:
+    enabled: false
+    sessions_per_day: 3
+    window_from_hour: 10
+    window_until_hour: 22.5
+    min_gap_hours: 2
+    minutes: 25
+    max_steps: 40
+    defer_minutes: 20
+    quiet_chat_minutes: 20
+    vm_idle_minutes: 10
+    vm_host: marina-free@marina-desk.local
+    vm_fallback: marina-free@192.168.1.77
+    vm_key: life/desk-key
+  projects:
+    enabled: false
+    run_at: "01:30"
+
+# The desk bot's key (opens only /v1/bot/*). Set it on the bridge that serves
+# the bot; leave empty to turn those routes off.
+bot:
+  key: ""
+
 context:
   enabled: true
   time: true

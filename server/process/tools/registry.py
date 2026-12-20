@@ -259,6 +259,9 @@ SPECS += [(name, fn, _workspace_allowed, spec) for name, fn, spec in workspace.S
 SPECS += [(name, fn, lambda: hermes.available() and _allowed("hermes"), spec)
           for name, fn, spec in hermes.SPECS]
 hermes.start(_announce)
+from process.life import tools as life_tools   # noqa: E402
+SPECS += [(name, fn, lambda: bool(setting("life", "enabled", True)), spec)
+          for name, fn, spec in life_tools.SPECS]
 SPECS += [(name, fn, lambda: apple_tv.enabled() and _allowed("apple_tv"), spec)
           for name, fn, spec in apple_tv.SPECS]
 SPECS += [(name, fn, lambda: home.enabled() and _allowed("home"), spec)

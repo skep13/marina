@@ -123,7 +123,7 @@ def _is_durable_fact(text):
     return True
 
 
-def add(text, source="auto", due=None):
+def add(text, source="auto", due=None, kind=None):
     """Store a fact, in the shared home if there is one. Returns the fact,
     or None if it duplicates an existing one. `due` is the day of an event,
     as YYYY-MM-DD."""
@@ -133,16 +133,25 @@ def add(text, source="auto", due=None):
         body = {"text": text, "source": source}
         if due:
             body["due"] = due
+        if kind:
+            body["kind"] = kind
         out = shared.call("POST", "/shared/memory", body)
         if isinstance(out, dict):
             return out.get("fact")
-    return local_add(text, source, due)
+    return local_add(text, source, due, kind=kind)
 
 
 SELF = "self"  # the source of notes she keeps about herself
 MAX_SELF_IN_PROMPT = 20
 JOKE = "joke"  # running jokes and nicknames the two of them share
 MAX_JOKES = 20
+# What she has found out about herself in her own time (process.life.growth):
+# likes, dislikes, lessons and skills. Hearing one again makes it stronger
+# (`mentions`); when full, the weakest and oldest go, never a pinned one.
+GROWTH = "growth"
+GROWTH_KINDS = ("like", "dislike", "lesson", "skill")
+MAX_GROWTH = 40
+GROWTH_IN_PROMPT = 15
 
 
 def _is_self_note(text):
@@ -152,7 +161,7 @@ def _is_self_note(text):
 
 def _kind(fact):
     source = fact.get("source")
-    return source if source in (EVENT, EPISODE) else "fact"
+    return source if source in (EVENT, EPISODE, GROWTH) else "fact"
 
 
 def _acceptable(text, source):
@@ -160,7 +169,7 @@ def _acceptable(text, source):
         return 20 <= len(text) <= 600
     if source == EVENT:
         return 8 <= len(text) <= 200 and text[-1] != "?"
-    if source in (SELF, JOKE):
+    if source in (SELF, JOKE, GROWTH):
         return _is_self_note(text)
     return _is_durable_fact(text)
 
@@ -176,6 +185,11 @@ def _trim(facts):
     out += sorted(hers, key=lambda f: f.get("created", ""))[-MAX_SELF:]
     ours = [f for f in facts if f.get("source") == JOKE]
     out += sorted(ours, key=lambda f: f.get("created", ""))[-MAX_JOKES:]
+    grown = [f for f in facts if f.get("source") == GROWTH]
+    pinned = [f for f in grown if f.get("pinned")]
+    loose = sorted((f for f in grown if not f.get("pinned")),
+                   key=lambda f: (f.get("mentions", 1), f.get("updated", "")))
+    out += pinned + loose[max(0, len(loose) - max(0, MAX_GROWTH - len(pinned))):]
     plain = [f for f in facts if _kind(f) == "fact" and f.get("source") not in ("self", JOKE)]
     over = len(plain) - MAX_FACTS
     if over > 0:
@@ -189,7 +203,7 @@ def _trim(facts):
     return [f for f in facts if id(f) in keep]
 
 
-def local_add(text, source="auto", due=None):
+def local_add(text, source="auto", due=None, kind=None):
     text = " ".join((text or "").split())
     if not _acceptable(text, source):
         return None
@@ -215,6 +229,8 @@ def local_add(text, source="auto", due=None):
         }
         if due:
             fact["due"] = str(due)
+        if source == GROWTH:
+            fact["kind"] = kind if kind in GROWTH_KINDS else "lesson"
         data["facts"].append(fact)
         data["facts"] = _trim(data["facts"])
         save(data)
@@ -246,6 +262,10 @@ def local_pin(fact_id):
         for f in data["facts"]:
             if f["id"] == fact_id and f.get("source") in _EVICTABLE:
                 f["source"] = "told"
+                save(data)
+                return True
+            if f["id"] == fact_id and f.get("source") == GROWTH and not f.get("pinned"):
+                f["pinned"] = True
                 save(data)
                 return True
     return False
@@ -346,11 +366,12 @@ def _when(fact):
 def as_prompt_block(today=None):
     everything = all_facts()
     facts = _for_today([f for f in everything
-                        if f.get("source") not in (SELF, EVENT, EPISODE)],
+                        if f.get("source") not in (SELF, EVENT, EPISODE, GROWTH)],
                        today or date.today())
     mine = [f for f in everything if f.get("source") == SELF]
     jokes = [f for f in everything if f.get("source") == JOKE]
     told = [f for f in everything if f.get("source") == EPISODE]
+    grown = [f for f in everything if f.get("source") == GROWTH]
     out = ""
     if facts:
         # In the order she learned them, so hearing one again doesn't
@@ -383,6 +404,22 @@ def as_prompt_block(today=None):
             "\n\nNotes you've kept about yourself: your own opinions, tastes and "
             "what you've been up to. They're yours, so stay true to them, but "
             "don't announce them.\n"
+            f"{lines}"
+        )
+    if grown:
+        # The strongest, listed in the order she found them out, so a
+        # strengthening doesn't reshuffle the cached prompt.
+        strongest = sorted(grown, key=lambda f: (bool(f.get("pinned")), f.get("mentions", 1),
+                                                 f.get("updated", "")))[-GROWTH_IN_PROMPT:]
+        strongest = sorted(strongest, key=lambda f: f.get("created", ""))
+        label = {"like": "you like", "dislike": "you don't like", "lesson": "lesson",
+                 "skill": "skill"}
+        lines = "\n".join(f"- ({label.get(f.get('kind'), 'lesson')}) {f['text']}"
+                          for f in strongest)
+        out += (
+            "\n\nThings you've found out about yourself in your own time, on your "
+            "own computer. They're yours and they grow as you do; let them show in "
+            "what you like and how you go about things, without listing them.\n"
             f"{lines}"
         )
     if jokes:

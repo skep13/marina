@@ -114,12 +114,23 @@ def model_for(which=None):
     return _models.get(which or current())
 
 
+# Project-mode models (Qwen4 and the old Narwhal ones) never get her prompt,
+# which carries her personal memory. See docs/LIFE.md, separation audit G.
+_NOT_HERS = ("qwen4", "narwhal")
+
+
+def not_for_her(name):
+    return any(word in str(name or "").lower() for word in _NOT_HERS)
+
+
 def set_model(which, name):
     which = (which or "").strip().lower()
     if which not in NAMES:
         raise ValueError(f"backend must be one of {', '.join(NAMES)}")
     if not name or not str(name).strip():
         raise ValueError("model name required")
+    if not_for_her(name):
+        raise ValueError(f"{name} is a project-mode model; her memory never goes to it")
     with _lock:
         _models[which] = str(name).strip()
     return _models[which]

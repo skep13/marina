@@ -483,11 +483,27 @@ def append_local(messages):
         episode.remember_async(gone)
 
 
+def _life_saw(messages):
+    """A reply of hers went out: the desk bot's line, and anything she was
+    told to show them is now shown."""
+    said = [m.get("content") for m in messages if m.get("role") == "assistant"
+            and isinstance(m.get("content"), str) and m.get("content").strip()]
+    if not said:
+        return
+    try:
+        from process.life import showtell, status
+        status.said(said[-1])
+        showtell.delivered()
+    except Exception as e:
+        print(f"[life] {type(e).__name__}: {e}", flush=True)
+
+
 def append_history(messages):
     """Add messages to the conversation. Appending, rather than saving the
     whole thing, is what lets the desktop and Telegram both write to the
     shared one without either losing what the other just said."""
     messages = _stamped(messages)
+    _life_saw(messages)
     if _shared_history():
         if shared.call("POST", "/shared/history", {"messages": messages}) is not None:
             return
@@ -571,6 +587,11 @@ def turn_notes(history, user_input=None):
                 notes.append(note)
 
     if personal and user_input is not None:
+        # Things she made or a project finished since they last talked, and
+        # outward things she's waiting on their OK for (docs/LIFE.md).
+        from process.life import asks, showtell
+        offer(lambda: showtell.note(history))
+        offer(asks.note)
         # Their first message of the day: the weather, calendar, lists, lab.
         from process import brief
         offer(brief.note)
@@ -694,6 +715,11 @@ def _shorten_old_results(messages):
 # model and never pays for a model swap. First match wins.
 ROUTES = []
 for _r in _llm.get("routes") or []:
+    if backend.not_for_her((_r or {}).get("model")):
+        # Her working rounds carry her whole prompt, memory included.
+        print(f"[llm] ignoring route to {_r.get('model')}: project-mode models never "
+              "get her memory", flush=True)
+        continue
     try:
         ROUTES.append({**_r, "_re": re.compile(_r["match"], re.I)})
     except (KeyError, TypeError, re.error) as _e:

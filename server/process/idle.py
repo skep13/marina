@@ -40,8 +40,17 @@ def opener_instruction(roll=None):
     news from her own day, told like texting a friend, rather than a
     thought about them."""
     if (roll if roll is not None else random.random()) < OWN_LIFE_RATE:
+        # Her real day first: something she made or a project finished, then
+        # what she did in her free time today, and only then a storyline.
+        from process.life import diary, showtell
+        item = showtell.offer_for_opener()
+        if item:
+            return OPENER_INSTRUCTION + (
+                " This time, tell them about something you've been wanting to show "
+                f"them: {showtell._line(item)[2:]} Say it like texting a friend "
+                "something you're a bit proud of, in a sentence or two.")
         from process.memory import persona
-        thread = persona.current_thread()
+        thread = diary.today_thread() or persona.current_thread()
         if thread:
             return OPENER_INSTRUCTION + (
                 " This time, tell them something from your own day, the way you'd "
