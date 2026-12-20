@@ -17,8 +17,9 @@ Each hand-off is one JSON file in /Users/Shared/agent-work/handoffs/.
 `handoff serve` (a LaunchAgent, see install.sh) carries them out:
 
 - qwen4 / chatgpt: a Hermes run on that model (Hermes's API on this Mac).
-- claude: `claude -p` in a fresh git worktree on branch handoff/<id>, with
-  edits allowed but no push, no deploy, nothing outside that worktree.
+- claude: `claude -p` in a fresh git worktree on branch handoff/<id>. It may
+  read, edit, commit on that branch and run the tests; it can't push or run
+  other commands (the tests themselves can run any code, so it's no sandbox).
 - codex: nothing runs it; Codex picks it up from `handoff list --to codex`
   (AGENTS.md tells it to look).
 
@@ -51,10 +52,13 @@ REPOS = {"marina": "~/Documents/mari/Code.nosync/marina",
          "agent-platform": "~/agent-platform",
          "agent-room": "~/agent-room"}
 RUN_LIMIT = 45 * 60      # seconds any one hand-off may take
+# What a Claude hand-off may run: read, edit, git without push, and the tests.
+# pytest runs the repo's own test code, so this keeps a hand-off honest, not
+# sealed in: it's a teammate on a branch, not a sandbox.
 CLAUDE_TOOLS = ("Read,Edit,Write,Glob,Grep,"
                 "Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),"
                 "Bash(git add:*),Bash(git commit:*),Bash(ls:*),Bash(cat:*),"
-                "Bash(python3 -m pytest:*),Bash(python3 -m py_compile:*),Bash(node:*)")
+                "Bash(python3 -m pytest:*),Bash(python3 -m py_compile:*)")
 
 RULES = """
 
