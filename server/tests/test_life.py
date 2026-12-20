@@ -557,3 +557,44 @@ def test_reply_is_her_latest_answer_cut_at_a_sentence(monkeypatch):
     status.said("Short one.")
     assert status.snapshot()["reply"]["text"] == "Short one."
     assert status.cut("word " * 60, 50).endswith("…") and len(status.cut("word " * 60, 50)) <= 50
+
+
+def test_her_reply_carries_the_look_she_gave_it(monkeypatch):
+    import time as _time
+    monkeypatch.setattr(status, "tag", status._tag)
+    asked = []
+
+    def her(messages, max_tokens=40):
+        asked.append(messages[-1]["content"])
+        return '{"look": "fond", "act": "hop"}'
+    from process.life import freetime
+    from process import backend
+    monkeypatch.setattr(freetime, "_complete", her)
+    monkeypatch.setattr(backend, "on_fallback", lambda: False)
+    status.said("Oh, you're back. Hi.")
+    for _ in range(100):
+        if status._reply["text"]:
+            break
+        _time.sleep(0.01)
+    assert status._reply["look"] == "fond" and status._reply["act"] == "hop"
+    assert "Oh, you're back. Hi." in asked[0] and "sceptical" in asked[0]
+
+
+def test_a_reply_goes_out_untagged_when_she_is_slow_or_odd(monkeypatch):
+    import time as _time
+    from process.life import freetime
+    from process import backend
+    monkeypatch.setattr(backend, "on_fallback", lambda: False)
+    monkeypatch.setattr(freetime, "_complete", lambda m, max_tokens=40: '{"look": "smug", "act": "moonwalk"}')
+    assert status._feel("hi") == (None, None)                       # not on the lists
+    monkeypatch.setattr(freetime, "_complete", lambda m, max_tokens=40: _time.sleep(1) or "{}")
+    status._tag(7, "slow one", 123, wait=0.05)
+    status._said_n[0] = 7
+    for _ in range(100):
+        if status._reply["text"]:
+            break
+        _time.sleep(0.01)
+    assert status._reply == {"text": "slow one", "at": 123, "look": None, "act": None}
+    status._said_n[0] = 9
+    status._publish(8, "stale", 1, "sad")                           # an older reply never wins
+    assert status._reply["text"] == "slow one"

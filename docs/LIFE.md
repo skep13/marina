@@ -426,3 +426,10 @@ libXss fallback through `free-run run`.
   any channel. `text` is at most 180 characters, cut at a sentence end where
   one is near, with actions like `*waves*` removed. It's null until she has
   replied since the bridge started.
+- `reply` also has `look` and `act`, from the bot's `face` lists, or null.
+  After each reply, her own model (slot 1, a short prompt of about 150
+  tokens) says how she looked saying it. `reply` waits up to 10 s for that
+  answer, then goes out without it. A newer reply always replaces an older
+  one, even if the older one is tagged later. A hidden marker in the reply
+  itself was rejected: every channel (app stream, Telegram, voice, `/v1`)
+  would have had to remove it before showing or speaking the reply.

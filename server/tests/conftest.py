@@ -33,7 +33,8 @@ def _her_life_stays_out_of_the_repo(tmp_path, monkeypatch):
     status.talked(0.0)
     status._face.update(face=None, set_at=float("-inf"))
     status._events.clear()
-    status._reply.update(text=None, at=None)
+    status._reply.update(text=None, at=None, look=None, act=None)
+    monkeypatch.setattr(status, "tag", lambda n, text, at, wait=0: status._publish(n, text, at))
     status._hello.update(at=0.0, busy=False)
     yield
 

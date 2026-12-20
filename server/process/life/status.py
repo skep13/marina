@@ -26,7 +26,16 @@ _talk = {"at": 0.0}       # the last message either of them sent
 _cache = {"labs": [], "model": None, "at": 0.0}
 _face = {"face": None, "set_at": float("-inf"), "n": 0}
 _events = []              # [{kind, at}] from the bot, newest last
-_reply = {"text": None, "at": None}
+_reply = {"text": None, "at": None, "look": None, "act": None}
+_said_n = [0]             # which reply is newest, so a slow tag can't overwrite a newer one
+FEEL_WAIT = 10            # seconds the reply waits for her to tag how it felt
+FEEL = """You are Marina. You just said this to them:
+
+"{text}"
+
+Your desk bot shows your eyes while that's on its screen. In your own judgement,
+how did you look saying it, and did you make a small motion? Reply with ONLY JSON:
+{{"look": one of {looks} or null, "act": one of {acts} or null}}"""
 _hello = {"at": 0.0, "busy": False}
 REPLY_MAX = 180
 HELLO_EVERY = 10          # seconds; the bot limits a double tap to this too
@@ -108,8 +117,48 @@ def said(text):
     now = time.time()
     with _lock:
         _line.update(text=cut(text, 90), at=int(now))
-        _reply.update(text=cut(text, REPLY_MAX), at=int(now))
         _talk["at"] = now
+        _said_n[0] += 1
+        n = _said_n[0]
+    tag(n, cut(text, REPLY_MAX), int(now))
+
+
+def _feel(text):
+    """Her own model's read of how she looked saying it: (look, act)."""
+    from process import backend
+    from process.life import freetime
+    if backend.on_fallback():
+        return None, None
+    out = freetime.parse_json(freetime._complete([{"role": "user", "content": FEEL.format(
+        text=text, looks=", ".join(LOOKS), acts=", ".join(ACTS))}], max_tokens=40))
+    look, act = str(out.get("look") or "").lower(), str(out.get("act") or "").lower()
+    return (look if look in LOOKS else None), (act if act in ACTS else None)
+
+
+def _publish(n, text, at, look=None, act=None):
+    with _lock:
+        if n == _said_n[0]:
+            _reply.update(text=text, at=at, look=look, act=act)
+
+
+def tag(n, text, at, wait=FEEL_WAIT):
+    """`reply` goes out once she has tagged it, or after `wait` seconds without."""
+    def run():
+        got = {}
+
+        def feel():
+            try:
+                got["v"] = _feel(text)
+            except Exception as e:
+                print(f"[life] reply feeling: {type(e).__name__}: {e}", flush=True)
+        t = threading.Thread(target=feel, daemon=True, name="reply-feel")
+        t.start()
+        t.join(wait)
+        _publish(n, text, at, *(got.get("v") or (None, None)))
+    threading.Thread(target=run, daemon=True, name="reply-tag").start()
+
+
+_tag = tag   # the real one, for tests that replace `tag`
 
 
 def _diary_texts():
