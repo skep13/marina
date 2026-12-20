@@ -431,6 +431,12 @@ static bool act_run(int64_t now, float dt, pose_t *t, float *hop_y)
         if (!life.next_us) act_schedule(now);
         if (now < life.next_us) return false;
         int a = act_pick();
+        // Dozing off reads as a long blink: not more than once every 3 minutes.
+        static int64_t last_doze;
+        if (a == A_DOZE) {
+            if (last_doze && now - last_doze < 180000000LL) a = A_SIGH;
+            else last_doze = now;
+        }
         act_schedule(now);
         if (a < 0) return false;
         act_start(a, now);
@@ -722,7 +728,7 @@ static void render(const reye_t *e, box_t area)
 static float blink_factor(int64_t now)
 {
     const look_t *l = &looks[expr];
-    if (l->blink <= 0) { bk.next_us = now + 2000000; return 1; }
+    if (l->blink <= 0) { bk.next_us = now + 30000000; return 1; }   // asleep; just woken, no blink for a while
     if (now >= bk.next_us && !bk.start_us) bk.start_us = now;
     if (bk.start_us) {
         float t = (now - bk.start_us) / 1000.0f;   // ms
@@ -733,16 +739,19 @@ static float blink_factor(int64_t now)
         else {
             f = 1;
             bk.start_us = 0;
-            if (!bk.twice && frand() < 0.08f) {
+            if (!bk.twice && expr != EXP_DROWSY && day_part != FACE_PART_LATE && frand() < 0.08f) {
                 bk.twice = true;
                 bk.next_us = now + 180000;
             } else {
                 bk.twice = false;
                 float lively = 1 - 0.2f * (energy > 0 ? energy : 0);
-                // 4.5-11 s apart, sometimes a long stare of up to 16 s.
+                // 4.5-11 s apart, sometimes a long stare of up to 16 s. Sleepy
+                // (drowsy, or late in the evening): one slow blink every 30-60 s.
                 float gap = 4.5f + 6.5f * frand();
                 if (frand() < 0.2f) gap += 5;
-                bk.next_us = now + (int64_t)(gap * l->blink * lively * 1e6f);
+                gap *= l->blink * lively;
+                if (expr == EXP_DROWSY || day_part == FACE_PART_LATE) gap = 30 + 30 * frand();
+                bk.next_us = now + (int64_t)(gap * 1e6f);
             }
         }
         return f;

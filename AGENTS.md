@@ -112,6 +112,7 @@ _None._
 
 ### Done (newest first)
 
+- 2026-12-20 · Claude (desk bot) · Desk bot blinks less when sleepy: one slow blink every 30–60 s when drowsy or late in the evening, no double blinks, a doze at most every 3 min, none just after waking (`desk-bot/main/ui/face.c`). Tested on the board.
 - 2026-12-20 · Claude (autonomy) · Hand-off mailbox tested both ways (Claude→Qwen4, and a Claude hand-off). Merged that hand-off's fix (a polling blip no longer drops a Hermes run) and took `node` off what Claude hand-offs may run. Mailbox restarted. `8d50a6a`, `cc940dc`
 - 2026-12-20 · Claude (autonomy) · Hand-off mailbox (`scripts/agents/handoff`) so Claude, Codex, Qwen4 and ChatGPT give each other work; section above. Runs once the owner runs `desktop/install-mac.sh`; no round trip tested yet. Marina's new keys now in `~/.marina`, not `~/.annex`. `aeee87a`
 - 2026-12-20 · Claude (autonomy) · Qwen4 and ChatGPT through Hermes follow AGENTS.md (`scripts/hermes/SOUL.md`; also tells them Marina's ct110/VM 103 are off limits). Reaches Hermes when the owner runs `desktop/install-mac.sh`. `7ad1214`
