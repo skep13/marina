@@ -175,7 +175,16 @@ def run_hermes(item):
     deadline = time.time() + RUN_LIMIT
     while time.time() < deadline:
         time.sleep(10)
-        s = _hermes("GET", f"/v1/runs/{run_id}", timeout=20)
+        try:
+            s = _hermes("GET", f"/v1/runs/{run_id}", timeout=20)
+        except urllib.error.HTTPError as e:
+            if e.code < 500:         # the run is gone or refused: nothing to wait for
+                return False, f"Hermes lost run {run_id}: HTTP {e.code}"
+            continue
+        except (OSError, ValueError):
+            # A blip while polling must not drop a run that's still going on lab3:
+            # the mailbox would start the next one beside it on the one GPU.
+            continue
         if s.get("status") not in ("queued", "running", "in_progress", "pending"):
             return s.get("status") == "completed", str(s.get("output") or s.get("error") or s)
     _hermes("POST", f"/v1/runs/{run_id}/stop", {})
